@@ -33,6 +33,7 @@ jobs:
           - env: HTIT-WB32LAF
           - env: tbeam
           - env: lilygo_t3_v161
+          - env: station_g2
 
     steps:
       - uses: actions/checkout@v4
