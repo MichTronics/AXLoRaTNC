@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 LILYGO T-Beam SUPREME 433MHz (SX1262) Relay",
-  "version": "dev-89fb357",
+  "version": "dev-09acfd7",
   "new_install_prompt_erase": true,
   "builds": [
     {
