@@ -192,6 +192,13 @@ digialias off
 
 The digipeater matches the first unrepeated repeater address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. The default `ui` mode relays only AX.25 UI frames for APRS/beacons. `all` mode also relays connected-mode AX.25 frames, allowing connections through a LoRa digi path. A 30-second duplicate cache suppresses UI-frame loops; connected-mode retransmissions are intentionally not cached because repeated I-frames can be part of normal AX.25 recovery.
 
+For a standalone relay with the SenseCAP Solar command interface, build the
+ESP32 target with `_relay` appended to its environment name, for example
+`pio run -e heltec_v3_relay -t upload`. The `sensecap_solar` target already
+includes this interface. With no saved settings, these profiles enable `all`
+digipeating. See the [relay setup guide](website/guide/aprs.md#standalone-relay)
+for configuration and remote commands.
+
 ### NET/ROM node
 
 ```text

@@ -45,6 +45,10 @@ VARIANTS = {
         "bootloader_offset": 0x0,
     },
 }
+VARIANTS.update({
+    f"{env}_relay": {**info, "name": f"{info['name']} Relay"}
+    for env, info in VARIANTS.items()
+})
 
 
 def build_manifest(env: str, info: dict, version: str, fw_dir: Path) -> dict:

@@ -41,33 +41,45 @@ digialias off
 
 The digipeater matches the first unrepeated address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. A 30-second duplicate cache suppresses UI-frame loops.
 
-### SenseCAP Solar relay
+### Standalone relay
 
-The experimental `sensecap_solar` target enables digipeating of UI and
-connected-mode frames by default. Set the station's callsign and manager over
-USB:
+The `sensecap_solar` target and the ESP32 `_relay` targets use the same relay
+command interface. For ESP32, append `_relay` to your board's PlatformIO
+environment name. For example, to build and flash a Heltec V3 over USB:
+
+```sh
+pio run -e heltec_v3_relay -t upload
+```
+
+With no saved settings, relay profiles start with digipeating enabled for UI
+and connected-mode frames. When switching an existing TNC to a relay build,
+saved settings still apply. Use the USB console to configure the relay:
 
 ```text
+mode console
 callsign N0CALL-1
 manager Your name or callsign
+digi mode all
+digi on
 ```
 
 Peers must use the relay's callsign in their AX.25 VIA path and use compatible
 AXLoRaTNC radio settings and framing; MeshCore packets are different. A
 direct connection receives a manager welcome and stays connected. Send `//MH`
-or `//MHEARD` to see the in-memory heard-station table, `//I` for battery voltage
-and estimated percentage, successful radio TX/RX packet counts, and uptime
-since boot, or `//Q` to disconnect. These
-commands are case-insensitive. Battery percentage is a voltage-based estimate
-using 3.3 V as empty and 4.2 V as full, not a fuel gauge; charging can affect
-the reading. An invalid battery reading is reported as unavailable. The relay does not
-persist a connection log; the heard table is cleared on reboot. Leave the USB
-interface in console mode for standalone relaying; KISS mode gives the host
-control of received frames.
+or `//MHEARD` to see the in-memory heard-station table, `//I` for battery status,
+successful radio TX/RX packet counts and uptime, or `//Q` to disconnect.
+Commands are case-insensitive. SenseCAP Solar estimates battery percentage from
+voltage (3.3 V empty, 4.2 V full); charging can affect the reading. ESP32 relay
+profiles, and SenseCAP with no valid reading, report `Battery: unavailable`.
+The heard table is cleared on reboot.
 
-The hardware and battery shutdown/recovery behavior require on-device testing
-before unattended use. Select a legal frequency, power and duty cycle for your
-location.
+Leave the USB interface in console mode for standalone relaying. If USB opens
+in a host mode, switch back to the console first. On Station G2 use `wifi off`
+to disable KISS TCP so a connected host cannot take over received frames.
+
+Test the relay on the intended hardware before unattended use, including
+battery shutdown and recovery on SenseCAP Solar. Select a legal frequency,
+power and duty cycle for your location.
 
 ## Mheard
 

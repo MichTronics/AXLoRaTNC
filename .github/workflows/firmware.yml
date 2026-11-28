@@ -35,6 +35,13 @@ jobs:
           - env: lilygo_t3_v161
           - env: station_g2
           - env: sensecap_solar
+          - env: devkitv1_e22_relay
+          - env: heltec_v3_relay
+          - env: HTIT-WB32LAF_relay
+          - env: tbeam_relay
+          - env: lilygo_t3_v161_relay
+          - env: tbeam_supreme_433_relay
+          - env: station_g2_relay
 
     steps:
       - uses: actions/checkout@v4

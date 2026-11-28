@@ -32,7 +32,7 @@
 namespace axlora::tnc {
 namespace {
 
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
 #if defined(NRF52_PLATFORM)
 // millis() wraps when the 1024 Hz tick counter wraps, before reaching UINT32_MAX.
 static constexpr uint32_t RELAY_TICKS_PER_SECOND = configTICK_RATE_HZ;
@@ -190,7 +190,7 @@ static bool isValidBaud(uint32_t baud) {
 // ---------------------------------------------------------------------------
 
 void Tnc::begin(const char* callsign) {
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   relayLastUptimeTicks_ = relayUptimeTick();
   relayUptimeTicks_ = relayLastUptimeTicks_;
 #endif
@@ -272,7 +272,7 @@ bool Tnc::setChannelLocal(uint8_t chIdx, const ax25::Address& local) {
 }
 
 void Tnc::loop(bool radioReady) {
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   updateRelayUptime();
 #endif
   if (!radioReady) radioConfigApplied_ = false;
@@ -311,7 +311,7 @@ void Tnc::loop(bool radioReady) {
     channels_[i].link.loop();
   }
   checkLinkStatusEvents();
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   if (serialMode_ == SerialMode::Console) {
     for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) serviceRelayResponses(i);
   }
@@ -494,7 +494,7 @@ void Tnc::serviceRawTx(bool radioReady) {
     // Echo transmitted frames as KISS only on the console port. In WA8DED hostmode
     // the same serial stream belongs to the host protocol and raw KISS bytes would
     // force clients such as LinFBB to resync before seeing pending events.
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if !defined(AXLORA_RELAY)
     if (serialMode_ == SerialMode::Console && !kissTcpActive() && tx.len >= 2) {
       emitKissData(tx.data, tx.len - 2);
     }
@@ -629,7 +629,7 @@ void Tnc::serviceRadio() {
     }
     const bool tcpOwnsReceive = kissTcpActive();
     if (
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if !defined(AXLORA_RELAY)
         serialMode_ == SerialMode::Console ||
 #endif
         serialMode_ == SerialMode::Kiss || tcpOwnsReceive) {
@@ -1007,7 +1007,7 @@ void Tnc::handleConsoleLine(char* line) {
     Serial.println("          send [ch] <msg> sendui <DEST> <msg>");
     Serial.println("          beacon [on|off|now|text|dest|interval|path]");
     Serial.println("          mheard [clear] digi [on|off|mode ui|all] digialias [CALL|off]");
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     Serial.println("          manager [name]");
 #endif
     Serial.println("          node [on|off|alias|ident|interval|broadcast] nodes routes");
@@ -1019,7 +1019,7 @@ void Tnc::handleConsoleLine(char* line) {
   } else if (strcmp(cmd, "info") == 0) {
     printInfo();
 
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
   } else if (strcmp(cmd, "manager") == 0) {
     const char* value = skipSpaces(strtok(nullptr, ""));
     if (value == nullptr || *value == '\0') {
@@ -1703,7 +1703,7 @@ void Tnc::checkLinkStatusEvents() {
       channels_[i].shellMode        = ShellMode::Node;
       channels_[i].nodeLinePos      = 0;
       channels_[i].composeBodyPos   = 0;
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+    #if defined(AXLORA_RELAY)
       if (state == ax25::LinkState::Disconnected) {
         cs.relayGreetingPending = false;
         cs.relayInfoPending = false;
@@ -1780,7 +1780,7 @@ void Tnc::checkLinkStatusEvents() {
           snprintf(text + pos, sizeof(text) - pos, " - %s", stamp);
         }
         if (
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
             serialMode_ == SerialMode::Wa8ded &&
 #endif
             !enqueueDedEvent(channel, 3, reinterpret_cast<const uint8_t*>(text), strlen(text)))
@@ -1789,7 +1789,7 @@ void Tnc::checkLinkStatusEvents() {
     }
     channels_[i].lastState = state;
     cs.lastResetCount = cs.link.resetCount();
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     if (serialMode_ == SerialMode::Console && state == ax25::LinkState::Connected &&
         prevState == ax25::LinkState::Disconnected) {
       cs.relayGreetingPending = true;
@@ -1809,7 +1809,7 @@ void Tnc::checkLinkStatusEvents() {
 
 void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
   ChannelState& cs = channels_[chIdx];
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if !defined(AXLORA_RELAY)
   if (!cs.nodeGreetingSent) {
     sendNodeText(chIdx, "*** AXLoRaTNC\rType ? for commands or BBS for mailbox\r");
     cs.nodeGreetingSent = true;
@@ -1820,7 +1820,7 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
     const char c = static_cast<char>(byte);
     if (c == '\r' || c == '\n') {
       cs.nodeLine[cs.nodeLinePos] = '\0';
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+    #if defined(AXLORA_RELAY)
       if (strcasecmp(cs.nodeLine, "//MH") == 0 ||
           strcasecmp(cs.nodeLine, "//MHEARD") == 0) {
         cs.relayMheardPending = true;
@@ -1852,7 +1852,7 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
   }
 }
 
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
 void Tnc::updateRelayUptime() {
   const uint32_t now = relayUptimeTick();
   relayUptimeTicks_ += static_cast<uint32_t>(now - relayLastUptimeTicks_);
@@ -1881,16 +1881,16 @@ void Tnc::serviceRelayResponses(uint8_t chIdx) {
   }
   if (cs.relayInfoPending) {
     if (dedConnectedAcceptFrameCapacity(chIdx) == 0) return;
+    char battery[24] = "unavailable";
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
     uint16_t millivolts = 0;
-    char battery[24]{};
     if (variant::readBatteryMillivolts(millivolts)) {
       snprintf(battery, sizeof(battery), "%u.%03u V (%u%%)",
                static_cast<unsigned>(millivolts / 1000),
                static_cast<unsigned>(millivolts % 1000),
                static_cast<unsigned>(variant::batteryPercentageFromMillivolts(millivolts)));
-    } else {
-      snprintf(battery, sizeof(battery), "unavailable");
     }
+#endif
     updateRelayUptime();
     const uint64_t totalMinutes = relayUptimeTicks_ / (RELAY_TICKS_PER_SECOND * 60UL);
     const unsigned long totalHours = static_cast<unsigned long>(totalMinutes / 60);
@@ -3662,7 +3662,7 @@ void Tnc::loadSettings() {
     settingsReady_ = true;
 #endif
     prefs.getString("callsign", savedCallsign_, sizeof(savedCallsign_));
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     if (prefs.isKey("manager")) {
       prefs.getString("manager", manager_, sizeof(manager_));
       copySanitizedNodeText(manager_, sizeof(manager_), manager_);
