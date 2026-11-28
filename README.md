@@ -58,7 +58,7 @@ This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or Mes
 The experimental `sensecap_solar` build is a standalone AX.25 digipeater with
 [USB serial DFU installation](website/guide/index.md#install-on-sensecap-solar),
 a configurable manager welcome and an in-memory heard list. See the
-[relay setup](website/guide/aprs.md#standalone-relay) and
+[relay setup](website/guide/digipeater.md#standalone-relay) and
 [board notes](boards/README.md#seeed-sensecap-solar). Radio operation and
 battery shutdown/recovery have not been verified on hardware; do not rely on
 the battery protection for unattended use until tested.
@@ -197,7 +197,7 @@ your ESP32 board and **Digipeater** at [the web installer](https://michtronics.g
 To build from source, append `_relay` to the ESP32 environment name, for example
 `pio run -e heltec_v3_relay -t upload`. The `sensecap_solar` target already
 includes this interface. With no saved settings, these profiles enable `all`
-digipeating. See the [relay setup guide](website/guide/aprs.md#standalone-relay)
+digipeating. See the [relay setup guide](website/guide/digipeater.md#standalone-relay)
 for configuration and remote commands.
 
 ### NET/ROM node

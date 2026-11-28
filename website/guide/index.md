@@ -24,7 +24,7 @@ No software installation needed. Works in **Chrome** and **Edge** (Web Serial AP
 👉 **[Open the web installer](/flash/)**
 
 1. Choose **Stable** or **Dev**, then select your ESP32 board.
-2. Leave **Firmware profile** on **TNC** for a host modem, or choose **Digipeater** on **Dev** for a [standalone relay](./aprs.md#standalone-relay).
+2. Leave **Firmware profile** on **TNC** for a host modem, or choose **Digipeater** on **Dev** for a [standalone relay](./digipeater.md#standalone-relay).
 3. Click **Install AXLoRaTNC** and select your board's serial port.
 4. Wait for flashing to complete.
 
@@ -45,7 +45,7 @@ Browser flashing uses the [MeshCore serial DFU module](https://github.com/meshco
 	adafruit-nrfutil dfu serial --package AXLoRaTNC-sensecap_solar-dfu.zip --port /dev/ttyACM0 --baudrate 115200 --singlebank
 	```
 
-5. Wait for `Device programmed` before disconnecting. Then follow the [standalone relay guide](./aprs.md#standalone-relay).
+5. Wait for `Device programmed` before disconnecting. Then follow the [standalone relay guide](./digipeater.md#standalone-relay).
 
 To build the package yourself, run `pio run -e sensecap_solar` and use `.pio/build/sensecap_solar/firmware.zip` in the same DFU command. When you enter DFU manually, use its current port and omit `--touch 1200`. If the serial port is missing or inaccessible, see [Seeed's USB and DFU troubleshooting](https://wiki.seeedstudio.com/get_started_with_meshtastic_solar_node/#flash-firmware). Use the AXLoRaTNC application ZIP, not the bootloader recovery ZIP from Seeed. Battery shutdown and recovery still require hardware testing before unattended use.
 
@@ -146,7 +146,8 @@ AXLoRaTNC works with any standard KISS or WA8DED host application:
 - [Radio config](/guide/radio-config) — change frequency, bandwidth, SF, TX power
 - [KISS mode](/guide/kiss) — kissattach, Dire Wolf, port settings
 - [LinFBB / F6FBB KISS](/guide/fbb-kiss) — recommended BBS setup
-- [APRS](/guide/aprs) — position beacons, digipeater, mheard table
+- [APRS](/guide/aprs) — position beacons and mheard table
+- [Digipeater](/guide/digipeater) — relay firmware, AX.25 VIA paths and remote commands
 - [WA8DED hostmode](/guide/wa8ded) — legacy hostmode compatibility
 - [NET/ROM & BBS](/guide/netrom-bbs) — node shell, mailbox
 - [BPQ / LinBPQ setup](/guide/bpq) — complete working config

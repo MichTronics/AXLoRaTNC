@@ -31,57 +31,11 @@ beacon path <CALL1,CALL2|off>  # set repeater path
 
 ## Digipeater
 
-```text
-digi on / off
-digi mode ui        # relay only UI frames (default, for APRS/beacons)
-digi mode all       # relay UI and connected-mode AX.25 frames
-digialias WIDE1-1   # set secondary alias
-digialias off
-```
+<span id="standalone-relay"></span><span id="sensecap-solar-relay"></span>
 
-The digipeater matches the first unrepeated address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. A 30-second duplicate cache suppresses UI-frame loops.
-
-### Standalone relay
-
-The `sensecap_solar` target and the ESP32 `_relay` targets use the same relay
-command interface. To flash an ESP32, open the [web installer](/flash/), choose
-**Dev**, select your board, and set **Firmware profile** to **Digipeater**.
-To build from source, append `_relay` to your board's PlatformIO environment
-name. For example, to build and flash a Heltec V3 over USB:
-
-```sh
-pio run -e heltec_v3_relay -t upload
-```
-
-With no saved settings, relay profiles start with digipeating enabled for UI
-and connected-mode frames. When switching an existing TNC to a relay build,
-saved settings still apply. Use the USB console to configure the relay:
-
-```text
-mode console
-callsign N0CALL-1
-manager Your name or callsign
-digi mode all
-digi on
-```
-
-Peers must use the relay's callsign in their AX.25 VIA path and use compatible
-AXLoRaTNC radio settings and framing; MeshCore packets are different. A
-direct connection receives a manager welcome and stays connected. Send `//MH`
-or `//MHEARD` to see the in-memory heard-station table, `//I` for battery status,
-successful radio TX/RX packet counts and uptime, or `//Q` to disconnect.
-Commands are case-insensitive. SenseCAP Solar estimates battery percentage from
-voltage (3.3 V empty, 4.2 V full); charging can affect the reading. ESP32 relay
-profiles, and SenseCAP with no valid reading, report `Battery: unavailable`.
-The heard table is cleared on reboot.
-
-Leave the USB interface in console mode for standalone relaying. If USB opens
-in a host mode, switch back to the console first. On Station G2 use `wifi off`
-to disable KISS TCP so a connected host cannot take over received frames.
-
-Test the relay on the intended hardware before unattended use, including
-battery shutdown and recovery on SenseCAP Solar. Select a legal frequency,
-power and duty cycle for your location.
+APRS uses AX.25 UI frames. Use `digi mode ui` to relay UI frames without
+relaying connected-mode AX.25 traffic. See the [Digipeater guide](./digipeater.md)
+for firmware, relay setup and connected-mode operation.
 
 ## Mheard
 
