@@ -39,10 +39,10 @@
       "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/4a03cf565727e0af81db84580433ee5c9f705b01"
     },
     "stable": {
-      "version": "v0.1.2",
-      "date": "2026-05-15",
+      "version": "v0.2.0",
+      "date": "2026-11-28",
       "manifest_path": "firmware/{board}/manifest.json",
-      "release_url": "https://github.com/MichTronics/AXLoRaTNC/releases/tag/v0.1.2"
+      "release_url": "https://github.com/MichTronics/AXLoRaTNC/releases/tag/v0.2.0"
     }
   }
 }
