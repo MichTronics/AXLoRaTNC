@@ -23,16 +23,16 @@ No software installation needed. Works in **Chrome** and **Edge** (Web Serial AP
 
 👉 **[Open the web installer](/flash/)**
 
-1. Select your board
-2. Click **Install AXLoRaTNC**
-3. Pick the COM port of your ESP32
-4. Wait for the flash to complete (~30 s)
+1. Choose **Stable** or **Dev**, then select your ESP32 board.
+2. Leave **Firmware profile** on **TNC** for a host modem, or choose **Digipeater** on **Dev** for a [standalone relay](./aprs.md#standalone-relay).
+3. Click **Install AXLoRaTNC** and select your board's serial port.
+4. Wait for flashing to complete.
 
 ### Install on SenseCAP Solar
 
 The SenseCAP uses USB serial DFU. In Chrome or Edge, open the [web installer](/flash/) and select **Seeed SenseCAP Solar**. Choose **Dev** if Stable does not yet have a package. Connect the node with a USB data cable, close any serial monitor, and double-press **RST** to enter DFU mode. Click **Flash via USB**, select the new DFU serial port, and keep the cable connected until flashing completes. No UF2 copy or separate flash erase is required for this route.
 
-Browser flashing uses the [MeshCore serial DFU module](https://github.com/meshcore-dev/flasher.meshcore.io/blob/45a5257bf792b11a83f4c51c18d4f312addfb677/lib/dfu.js) and is experimental until verified on hardware.
+Browser flashing uses the [MeshCore serial DFU module](https://github.com/meshcore-dev/flasher.meshcore.io/blob/45a5257bf792b11a83f4c51c18d4f312addfb677/lib/dfu.js) and has been verified on hardware. Radio operation and automatic battery shutdown and recovery are still experimental.
 
 #### Command-line alternative
 
@@ -45,7 +45,7 @@ Browser flashing uses the [MeshCore serial DFU module](https://github.com/meshco
 	adafruit-nrfutil dfu serial --package AXLoRaTNC-sensecap_solar-dfu.zip --port /dev/ttyACM0 --baudrate 115200 --singlebank
 	```
 
-5. Wait for `Device programmed` before disconnecting. Then follow the [SenseCAP relay guide](./aprs.md#sensecap-solar-relay).
+5. Wait for `Device programmed` before disconnecting. Then follow the [standalone relay guide](./aprs.md#standalone-relay).
 
 To build the package yourself, run `pio run -e sensecap_solar` and use `.pio/build/sensecap_solar/firmware.zip` in the same DFU command. When you enter DFU manually, use its current port and omit `--touch 1200`. If the serial port is missing or inaccessible, see [Seeed's USB and DFU troubleshooting](https://wiki.seeedstudio.com/get_started_with_meshtastic_solar_node/#flash-firmware). Use the AXLoRaTNC application ZIP, not the bootloader recovery ZIP from Seeed. Battery shutdown and recovery still require hardware testing before unattended use.
 

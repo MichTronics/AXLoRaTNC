@@ -44,8 +44,10 @@ The digipeater matches the first unrepeated address against the node callsign or
 ### Standalone relay
 
 The `sensecap_solar` target and the ESP32 `_relay` targets use the same relay
-command interface. For ESP32, append `_relay` to your board's PlatformIO
-environment name. For example, to build and flash a Heltec V3 over USB:
+command interface. To flash an ESP32, open the [web installer](/flash/), choose
+**Dev**, select your board, and set **Firmware profile** to **Digipeater**.
+To build from source, append `_relay` to your board's PlatformIO environment
+name. For example, to build and flash a Heltec V3 over USB:
 
 ```sh
 pio run -e heltec_v3_relay -t upload
