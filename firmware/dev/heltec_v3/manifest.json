@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 Heltec WiFi LoRa 32 V3",
-  "version": "dev-5246e9d",
+  "version": "dev-4a03cf5",
   "new_install_prompt_erase": true,
   "builds": [
     {

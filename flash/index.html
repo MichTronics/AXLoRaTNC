@@ -98,16 +98,23 @@
           <div class="card-body">
             <div class="board-name">BQ Station G2</div>
             <div class="board-chip">ESP32-S3 · SX1262</div>
-            <div class="board-untested">⚠ not tested</div>
           </div>
         </label>
 
         <label class="board-card">
           <input type="radio" name="board" value="HTIT-WB32LAF" />
           <div class="card-body">
-            <div class="board-name">HTIT<br>WB32LAF</div>
+            <div class="board-name">Heltec WiFi LoRa 32 V3.2</div>
             <div class="board-chip">ESP32-S3 · SX1262</div>
-            <div class="board-untested">⚠ not tested</div>
+          </div>
+        </label>
+
+        <label class="board-card">
+          <input type="radio" name="board" value="sensecap_solar" />
+          <div class="card-body">
+            <div class="board-name">Seeed SenseCAP Solar</div>
+            <div class="board-chip">nRF52840 · SX1262</div>
+            <div class="board-untested">Experimental · USB serial DFU</div>
           </div>
         </label>
 
@@ -117,9 +124,10 @@
     <!-- ── Step 3: flash ───────────────────────────────────── -->
     <section class="step">
       <h2><span class="step-num">3</span> Connect &amp; flash</h2>
-      <p class="hint">Plug your board into USB. Use <strong>Chrome</strong> or <strong>Edge</strong> — Web Serial is not supported in Firefox or Safari.</p>
+      <p class="hint" id="esp-hint">Plug your board into USB. Use <strong>Chrome</strong> or <strong>Edge</strong> — Web Serial is not supported in Firefox or Safari.</p>
 
-      <div class="flash-row">
+      <div id="esp-install">
+        <div class="flash-row">
         <esp-web-install-button id="install-btn" manifest="../firmware/devkitv1_e22/manifest.json">
           <button slot="activate" class="install-btn">Install AXLoRaTNC</button>
           <span slot="unsupported">
@@ -128,6 +136,23 @@
             <a href="https://www.microsoft.com/edge" target="_blank">Edge</a>.
           </span>
         </esp-web-install-button>
+        </div>
+      </div>
+
+      <div id="sensecap-install" hidden>
+        <div class="flash-row">
+          <button type="button" class="install-btn" id="sensecap-flash" disabled>Flash via USB</button>
+          <progress id="sensecap-progress" max="100" value="0" aria-label="SenseCAP flashing progress" hidden></progress>
+        </div>
+        <p><a id="sensecap-download" download hidden>Download SenseCAP DFU ZIP</a></p>
+        <p id="sensecap-availability" role="status"></p>
+        <p id="sensecap-flash-status" role="status"></p>
+        <ol>
+          <li>Connect the SenseCAP Solar Node with a USB data cable and close any serial monitor.</li>
+          <li>Press <strong>RST</strong> twice and identify the new DFU serial port.</li>
+          <li>In Chrome or Edge, click <strong>Flash via USB</strong> and select the DFU port. Keep USB connected until flashing completes.</li>
+        </ol>
+        <p><a href="../guide/#install-on-sensecap-solar">Command-line alternative and troubleshooting</a></p>
       </div>
 
       <p class="status-line" id="status-line"></p>
@@ -140,7 +165,8 @@
         <li>Open a serial monitor at <strong>115&nbsp;200&nbsp;baud</strong>.</li>
         <li>Set your callsign: <code>callsign N0CALL-0</code></li>
         <li>Check radio defaults: <code>radio</code></li>
-        <li>Attach a KISS client (kissattach, Dire Wolf, BPQ) or switch to WA8DED: <code>mode ded</code></li>
+        <li id="esp-first-use">Attach a KISS client (kissattach, Dire Wolf, BPQ) or switch to WA8DED: <code>mode ded</code></li>
+        <li id="sensecap-first-use" hidden>Leave the serial interface in console mode for <a href="../guide/aprs#sensecap-solar-relay">standalone digipeating</a>.</li>
       </ol>
       <p>Full documentation: <a href="/AXLoRaTNC/guide/">Guide</a> &bull;
          <a href="https://github.com/MichTronics/AXLoRaTNC#readme" target="_blank">README on GitHub</a></p>
@@ -164,6 +190,17 @@
     let board      = 'devkitv1_e22';
 
     const installBtn  = document.getElementById('install-btn');
+    const espInstall = document.getElementById('esp-install');
+    const espHint = document.getElementById('esp-hint');
+    const sensecapInstall = document.getElementById('sensecap-install');
+    const sensecapDownload = document.getElementById('sensecap-download');
+    const sensecapAvailability = document.getElementById('sensecap-availability');
+    const sensecapFlash = document.getElementById('sensecap-flash');
+    const sensecapProgress = document.getElementById('sensecap-progress');
+    const sensecapFlashStatus = document.getElementById('sensecap-flash-status');
+    const dfuModuleUrl = 'https://cdn.jsdelivr.net/gh/meshcore-dev/flasher.meshcore.io@45a5257bf792b11a83f4c51c18d4f312addfb677/lib/dfu.js';
+    const espFirstUse = document.getElementById('esp-first-use');
+    const sensecapFirstUse = document.getElementById('sensecap-first-use');
     const statusLine  = document.getElementById('status-line');
     const channelLink = document.getElementById('channel-link');
 
@@ -203,9 +240,69 @@
           : 'firmware/dev/{board}/manifest.json'
       );
       const rel = '../' + tmpl.replace('{board}', board);
-      installBtn.manifest = rel;
+      const isSensecap = board === 'sensecap_solar';
+      espInstall.hidden = espHint.hidden = espFirstUse.hidden = isSensecap;
+      sensecapInstall.hidden = sensecapFirstUse.hidden = !isSensecap;
+      if (isSensecap) {
+        checkSensecapDownload(rel.replace(/manifest\.json$/, 'AXLoRaTNC-sensecap_solar-dfu.zip'));
+      } else {
+        installBtn.manifest = rel;
+      }
       updateStatusLine(ch);
     }
+
+    async function checkSensecapDownload(url) {
+      const requestedChannel = channel;
+      sensecapDownload.hidden = true;
+      sensecapFlash.disabled = true;
+      sensecapProgress.hidden = true;
+      sensecapFlashStatus.textContent = '';
+      sensecapAvailability.textContent = 'Checking firmware availability...';
+      const response = await fetch(url, { method: 'HEAD' }).catch(() => null);
+      if (board !== 'sensecap_solar' || channel !== requestedChannel) return;
+      if (response?.ok) {
+        sensecapDownload.href = url;
+        sensecapDownload.hidden = false;
+        sensecapFlash.disabled = !navigator.serial;
+        sensecapAvailability.textContent = navigator.serial ? '' : 'Browser flashing requires Web Serial. Download the ZIP to flash from the command line.';
+      } else {
+        sensecapAvailability.textContent = 'No SenseCAP DFU ZIP available for this channel. Try the other channel or build from source.';
+      }
+    }
+
+    sensecapFlash.addEventListener('click', async () => {
+      const firmwareUrl = sensecapDownload.href;
+      const selectors = Array.from(document.querySelectorAll('input[name="channel"], input[name="board"]'));
+      sensecapFlash.disabled = true;
+      selectors.forEach(input => { input.disabled = true; });
+      sensecapProgress.hidden = true;
+      sensecapProgress.value = 0;
+      sensecapFlashStatus.textContent = 'Select the SenseCAP DFU serial port.';
+      let port;
+      try {
+        port = await navigator.serial.requestPort();
+        sensecapFlashStatus.textContent = 'Preparing DFU package...';
+        const [response, { Dfu }] = await Promise.all([fetch(firmwareUrl), import(dfuModuleUrl)]);
+        if (!response.ok) throw new Error(`Firmware download failed (${response.status}).`);
+        const firmware = await response.blob();
+        sensecapProgress.hidden = false;
+        sensecapFlashStatus.textContent = 'Flashing. Keep the USB cable connected.';
+        await new Dfu(port, false).dfuUpdate(firmware, percent => {
+          sensecapProgress.value = Math.min(99, percent);
+        });
+        sensecapProgress.value = 100;
+        sensecapFlashStatus.textContent = 'Flashing complete. Wait for the SenseCAP to reboot.';
+      } catch (error) {
+        sensecapProgress.hidden = true;
+        sensecapFlashStatus.textContent = error.name === 'NotFoundError' && !port
+          ? 'No serial port selected.'
+          : `Flashing failed: ${error.message}. Enter DFU mode again and retry, or use the ZIP download.`;
+      } finally {
+        if (port?.readable || port?.writable) await port.close().catch(() => {});
+        selectors.forEach(input => { input.disabled = false; });
+        sensecapFlash.disabled = false;
+      }
+    });
 
     function updateStatusLine(ch) {
       if (!ch) {
