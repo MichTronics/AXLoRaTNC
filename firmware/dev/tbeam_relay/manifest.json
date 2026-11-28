@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 TTGO T-Beam (SX1276) Relay",
-  "version": "dev-09acfd7",
+  "version": "dev-4ff688b",
   "new_install_prompt_erase": true,
   "builds": [
     {
