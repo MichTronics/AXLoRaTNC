@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 Heltec WiFi LoRa 32 V3 Relay",
-  "version": "dev-4ff688b",
+  "version": "dev-1d6b391",
   "new_install_prompt_erase": true,
   "builds": [
     {
