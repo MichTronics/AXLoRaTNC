@@ -17,7 +17,7 @@ struct DisplayMheard {
 struct DisplayInfo {
   // ---- page 1: radio status (existing) ----
   char     callsign[12]{};     // local callsign (formatted)
-  char     mode[5]{};          // "CONS", "KISS", "DED "
+  char     mode[8]{};
   float    freqMHz    = 0.0f;
   uint8_t  sf         = 7;
   int8_t   powerDbm   = 14;

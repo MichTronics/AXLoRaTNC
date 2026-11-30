@@ -16,6 +16,23 @@ KISS hosts do not need to type a command first:
 
 The mode change is not persisted; after a reset the TNC starts in the console.
 
+## Heltec V3 with GPNG over USB
+
+Use the [GPNG serial example](https://github.com/MichTronics/AXLoRaTNC/tree/main/examples/gpng-heltec-v3)
+with [MichTronics/GPNG](https://github.com/MichTronics/GPNG). Keep its `Config.toml`
+and `KISS.INI` together in a separate working directory and start GPNG from that
+directory. Set your callsign and actual USB serial device in the example config.
+For serial KISS, GPNG uses one baud rate for both startup commands and binary
+frames. Match it to the Heltec's console speed:
+
+1. Open the Heltec console at 115200 baud and enter `baud kiss 115200`.
+2. Close the serial monitor so that GPNG can open the same port.
+3. In GPNG Radio setup, select KISS, Serial, your Heltec's port, and 115200 baud.
+	Use KISS port 0 and the `AXLoRaTNC` open profile from the example.
+4. Click **Use this**. The Heltec OLED should switch to `KISS`. Test Connect
+	against a station with matching LoRa settings and look for `SABM` then `UA`
+	in the GPNG monitor.
+
 ::: tip Native USB reset
 The Station G2's ESP USB Serial/JTAG interface (`303A:1001`) uses DTR/RTS
 transitions for chip reset/download control. Older KISS clients that pulse
