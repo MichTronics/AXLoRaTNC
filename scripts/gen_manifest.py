@@ -19,6 +19,11 @@ VARIANTS = {
         "name": "Heltec WiFi LoRa 32 V3",
         "bootloader_offset": 0x0,
     },
+    "HTIT-WB32LAF": {
+        "chip": "ESP32-S3",
+        "name": "HTIT-WB32LAF",
+        "bootloader_offset": 0x0,
+    },
     "tbeam": {
         "chip": "ESP32",
         "name": "TTGO T-Beam (SX1276)",
@@ -40,6 +45,10 @@ VARIANTS = {
         "bootloader_offset": 0x0,
     },
 }
+VARIANTS.update({
+    f"{env}_relay": {**info, "name": f"{info['name']} Relay"}
+    for env, info in VARIANTS.items()
+})
 
 
 def build_manifest(env: str, info: dict, version: str, fw_dir: Path) -> dict:

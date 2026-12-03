@@ -16,13 +16,14 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 |---|---|---|---|---|
 | ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested |
 | Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ⚠ not tested |
+| HTIT-WB32LAF | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested |
 | TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested |
 | LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
 | LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
 | BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
-| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental; hardware not tested |
+| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental; USB flashing verified |
 
-Seed SenseCAP Solar only act as a DIGIpeater not ment as a modem to connect to
+The Seeed SenseCAP Solar firmware is intended for standalone digipeating, not as a host modem.
 
 On OLED-equipped devices, the screen sleeps after 60 seconds without successful
 LoRa packet transmission or reception and wakes on the next radio activity.
@@ -55,8 +56,9 @@ This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or Mes
 ### SenseCAP Solar
 
 The experimental `sensecap_solar` build is a standalone AX.25 digipeater with
+[USB serial DFU installation](website/guide/index.md#install-on-sensecap-solar),
 a configurable manager welcome and an in-memory heard list. See the
-[relay setup](website/guide/aprs.md#sensecap-solar-relay) and
+[relay setup](website/guide/digipeater.md#standalone-relay) and
 [board notes](boards/README.md#seeed-sensecap-solar). Radio operation and
 battery shutdown/recovery have not been verified on hardware; do not rely on
 the battery protection for unattended use until tested.
@@ -190,6 +192,14 @@ digialias off
 ```
 
 The digipeater matches the first unrepeated repeater address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. The default `ui` mode relays only AX.25 UI frames for APRS/beacons. `all` mode also relays connected-mode AX.25 frames, allowing connections through a LoRa digi path. A 30-second duplicate cache suppresses UI-frame loops; connected-mode retransmissions are intentionally not cached because repeated I-frames can be part of normal AX.25 recovery.
+
+For a standalone relay with the SenseCAP Solar command interface, choose **Dev**,
+your ESP32 board and **Digipeater** at [the web installer](https://michtronics.github.io/AXLoRaTNC/flash/).
+To build from source, append `_relay` to the ESP32 environment name, for example
+`pio run -e heltec_v3_relay -t upload`. The `sensecap_solar` target already
+includes this interface. With no saved settings, these profiles enable `all`
+digipeating. See the [relay setup guide](website/guide/digipeater.md#standalone-relay)
+for configuration and remote commands.
 
 ### NET/ROM node
 

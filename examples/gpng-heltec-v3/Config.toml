@@ -1,0 +1,167 @@
+[station]
+mycall = ["N0CALL"]
+
+locator = ""
+time_offset_minutes = 0
+zone = "UTC"
+[serial]
+port = "/dev/ttyUSB1"
+baud = 115200
+
+com_number = 3
+fast_poll = "auto"
+multiport = "auto"
+port_detail = ""
+[tnc]
+protocol = "kiss"
+kiss_transport = "serial"
+kiss_port = 0
+kiss_ini = "KISS.INI"
+kiss_section = "AXLoRaTNC"
+kiss_close_section = "close"
+
+channel_ports = []
+deinit = ["MN", "U1Away!", "K2", "JHOST0"]
+dos_shell = ["MN"]
+init = ["DateTime", "@V0", "K 2", "M %M"]
+kiss_char_delay_ms = 30
+kiss_exit_delay_ms = 5000
+kiss_line_delay_ms = 300
+kiss_tcp_host = "127.0.0.1"
+kiss_tcp_port = 8100
+links = []
+monitor_mode = "IUSC"
+wa8ded_ini = "data/WA8DED.INI"
+wa8ded_line_delay_ms = 300
+[beacon]
+period_minutes = 0
+address = "CQ"
+file = ""
+source = "text"
+text = ""
+
+[buffers]
+check_buffer = 200
+edit_buffer = 1000
+input_buffer = 200
+list_buffer = 200
+mh_buffer = 50
+packet_payload = 128
+spy_buffer = 100
+text_buffer = [600, 300]
+
+[colors]
+border_attr = "White"
+check_background = "Blue"
+check_foreground = "White"
+check_invers_attr = "Yellow"
+clock_background = "DarkGreen"
+connect_background = "DarkGray"
+connect_foreground = "White"
+connect_invers_attr = "LightGreen"
+editor_background = "Blue"
+editor_foreground = "White"
+editor_invers_attr = "LightGreen"
+input_background = "LightBlue"
+input_foreground = "White"
+input_invers_attr = "White"
+list_background = "Cyan"
+list_foreground = "White"
+list_invers_attr = "Yellow"
+map_background = "Blue"
+map_foreground = "DarkGreen"
+map_grid = "Orange"
+map_heard = "Green"
+map_qth = "Red"
+menu_background = "Red"
+menu_foreground = "LightGray"
+menu_invers_attr = "White"
+mh_background = "LightGray"
+mh_foreground = "Black"
+mh_invers_attr = "LightBlue"
+monitor_background = "Blue"
+monitor_foreground = "Yellow"
+monitor_infoerror = "Orange"
+monitor_invers_attr = "LightGray"
+spy_background = "Blue"
+spy_foreground = "White"
+spy_invers_attr = "LightCyan"
+state_background = "Magenta"
+state_foreground = "White"
+state_invers_attr = "White"
+
+[mqtt]
+country = "NL"
+enabled = false
+host = "mivabe.org"
+local_only = false
+mount = "GPng"
+password = "hobbyradio"
+port = 1883
+username = "gpngdev"
+
+[paths]
+external_dir = "data/EXTERNAL"
+log_dir = "data/LOG"
+save_dir = "data/SAVE"
+spy_dir = "data/SPY"
+user_dir = "data/USER"
+
+[print]
+default_print = [27, 53, 27, 70]
+invers_print = [27, 52, 27, 69]
+
+[session]
+allow_color_ansi = true
+auto_spy = []
+auto_spy_minimum_save = 512
+backup = true
+bbs_channel = 1
+channels = 10
+
+connect_bell = 1
+digipeater = false
+editor_bak = false
+editor_wrap = 255
+file_drawer = ""
+icon_file = ""
+input_columns = 80
+insert_mon_line = false
+language = "en"
+list_channel = 1
+log = false
+max_spy = 1
+mheard_clean_days = 0
+no_auto_spy = []
+no_remote = []
+noname = "%c"
+pad_font_size = 14
+popup_enable_keyboard = false
+popup_time_seconds = 3
+prompt = "%c to %y>"
+qrg_text = ""
+questions = false
+remote = []
+rx_click = 2
+screensave_minutes = 0
+security = false
+spy_calls = ["", "", "", "", "", "", "", "", "", ""]
+utc_offset_min = 0
+zoom = 1
+[session.chrome]
+bell = 2046
+channel_ctext = []
+ctext = ""
+echo = 2047
+hour_gong = true
+qrg_mhz = 27.235
+remote = 0
+scr_lock = true
+seven_plus = 0
+softscroll = 0
+umlaut = 0
+
+[window]
+height = 820.0
+maximized = false
+width = 1024.0

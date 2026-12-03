@@ -13,6 +13,10 @@
 #include "util/ringbuffer.h"
 #include "wifi_kiss.h"
 
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR) && !defined(AXLORA_RELAY)
+#define AXLORA_RELAY
+#endif
+
 namespace axlora::tnc {
 
 #if defined(AXLORA_VARIANT_STATION_G2)
@@ -29,7 +33,7 @@ struct KissParams {
 };
 
 struct DigipeaterConfig {
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   bool         enabled  = true;
   bool         allFrames = true;
 #else
@@ -102,7 +106,7 @@ class Tnc {
     char              nodeLine[96]{};
     size_t            nodeLinePos     = 0;
     bool              nodeGreetingSent = false;
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     bool              relayGreetingPending = false;
     bool              relayInfoPending = false;
     bool              relayDisconnectPending = false;
@@ -322,7 +326,7 @@ class Tnc {
   void handleBbsLine(uint8_t chIdx, const char* line);
   void handleBbsComposeLine(uint8_t chIdx, const char* line);
   void sendNodeText(uint8_t chIdx, const char* text);
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   void serviceRelayResponses(uint8_t chIdx);
 #endif
   void updateUptime() const;
@@ -376,8 +380,10 @@ class Tnc {
   ax25::Address       local_{};
   char                savedCallsign_[12]{};
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
-  char                manager_[64] = "not configured";
   bool                settingsReady_ = false;
+#endif
+#if defined(AXLORA_RELAY)
+  char                manager_[64] = "not configured";
 #endif
   mutable uint64_t    uptimeTicks_ = 0;
   mutable uint32_t    lastUptimeTicks_ = 0;

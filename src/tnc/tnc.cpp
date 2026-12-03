@@ -41,7 +41,7 @@ static constexpr uint32_t UPTIME_TICKS_PER_SECOND = 1000;
 static uint32_t uptimeTick() { return millis(); }
 #endif
 
-#if defined(AXLORA_VARIANT_STATION_G2)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V3)
 static constexpr int FREQUENCY_DECIMALS = 4;
 #else
 static constexpr int FREQUENCY_DECIMALS = 3;
@@ -310,7 +310,7 @@ void Tnc::loop(bool radioReady) {
     channels_[i].link.loop();
   }
   checkLinkStatusEvents();
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   if (serialMode_ == SerialMode::Console) {
     for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) serviceRelayResponses(i);
   }
@@ -509,7 +509,7 @@ void Tnc::serviceRawTx(bool radioReady) {
     // Echo transmitted frames as KISS only on the console port. In WA8DED hostmode
     // the same serial stream belongs to the host protocol and raw KISS bytes would
     // force clients such as LinFBB to resync before seeing pending events.
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if !defined(AXLORA_RELAY)
     if (serialMode_ == SerialMode::Console && !kissTcpActive() && tx.len >= 2) {
       emitKissData(tx.data, tx.len - 2);
     }
@@ -645,7 +645,7 @@ void Tnc::serviceRadio() {
     }
     const bool tcpOwnsReceive = kissTcpActive();
     if (
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if !defined(AXLORA_RELAY)
         serialMode_ == SerialMode::Console ||
 #endif
         serialMode_ == SerialMode::Kiss || tcpOwnsReceive) {
@@ -1023,7 +1023,7 @@ void Tnc::handleConsoleLine(char* line) {
     Serial.println("          send [ch] <msg> sendui <DEST> <msg>");
     Serial.println("          beacon [on|off|now|text|dest|interval|path]");
     Serial.println("          mheard [clear] digi [on|off|mode ui|all] digialias [CALL|off]");
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     Serial.println("          manager [name]");
 #endif
     Serial.println("          node [on|off|alias|ident|interval|broadcast] nodes routes");
@@ -1035,7 +1035,7 @@ void Tnc::handleConsoleLine(char* line) {
   } else if (strcmp(cmd, "info") == 0) {
     printInfo();
 
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
   } else if (strcmp(cmd, "manager") == 0) {
     const char* value = skipSpaces(strtok(nullptr, ""));
     if (value == nullptr || *value == '\0') {
@@ -1719,7 +1719,7 @@ void Tnc::checkLinkStatusEvents() {
       channels_[i].shellMode        = ShellMode::Node;
       channels_[i].nodeLinePos      = 0;
       channels_[i].composeBodyPos   = 0;
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
         cs.relayGreetingPending = false;
         cs.relayInfoPending = false;
         cs.relayDisconnectPending = false;
@@ -1796,7 +1796,7 @@ void Tnc::checkLinkStatusEvents() {
           snprintf(text + pos, sizeof(text) - pos, " - %s", stamp);
         }
         if (
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
             serialMode_ == SerialMode::Wa8ded &&
 #endif
             !enqueueDedEvent(channel, 3, reinterpret_cast<const uint8_t*>(text), strlen(text)))
@@ -1805,7 +1805,7 @@ void Tnc::checkLinkStatusEvents() {
     }
     channels_[i].lastState = state;
     cs.lastResetCount = cs.link.resetCount();
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     if (serialMode_ == SerialMode::Console && state == ax25::LinkState::Connected &&
         prevState == ax25::LinkState::Disconnected) {
       cs.relayGreetingPending = true;
@@ -1825,7 +1825,7 @@ void Tnc::checkLinkStatusEvents() {
 
 void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
   ChannelState& cs = channels_[chIdx];
-#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if !defined(AXLORA_RELAY)
   if (!cs.nodeGreetingSent) {
     sendNodeText(chIdx, "*** AXLoRaTNC\rType ? for commands or BBS for mailbox\r");
     cs.nodeGreetingSent = true;
@@ -1836,7 +1836,7 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
     const char c = static_cast<char>(byte);
     if (c == '\r' || c == '\n') {
       cs.nodeLine[cs.nodeLinePos] = '\0';
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+    #if defined(AXLORA_RELAY)
       if (strcasecmp(cs.nodeLine, "//MH") == 0 ||
           strcasecmp(cs.nodeLine, "//MHEARD") == 0) {
         cs.relayMheardPending = true;
@@ -1874,7 +1874,7 @@ void Tnc::updateUptime() const {
   lastUptimeTicks_ = now;
 }
 
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
 void Tnc::serviceRelayResponses(uint8_t chIdx) {
   ChannelState& cs = channels_[chIdx];
   if (cs.link.state() != ax25::LinkState::Connected) return;
@@ -1897,16 +1897,16 @@ void Tnc::serviceRelayResponses(uint8_t chIdx) {
   }
   if (cs.relayInfoPending) {
     if (dedConnectedAcceptFrameCapacity(chIdx) == 0) return;
+    char battery[24] = "unavailable";
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
     uint16_t millivolts = 0;
-    char battery[24]{};
     if (variant::readBatteryMillivolts(millivolts)) {
       snprintf(battery, sizeof(battery), "%u.%03u V (%u%%)",
                static_cast<unsigned>(millivolts / 1000),
                static_cast<unsigned>(millivolts % 1000),
                static_cast<unsigned>(variant::batteryPercentageFromMillivolts(millivolts)));
-    } else {
-      snprintf(battery, sizeof(battery), "unavailable");
     }
+#endif
     updateUptime();
     const uint64_t totalMinutes = uptimeTicks_ / (UPTIME_TICKS_PER_SECOND * 60UL);
     const unsigned long totalHours = static_cast<unsigned long>(totalMinutes / 60);
@@ -1977,7 +1977,7 @@ void Tnc::handleNodeLine(uint8_t chIdx, const char* line) {
       if (!route.active) continue;
       char node[12]{}, via[12]{};
       ax25::formatAddress(route.node, node, sizeof(node));
-      ax25::formatAddress(route.heardFrom, via, sizeof(via));
+      ax25::formatAddress(route.heardFrom, via,  sizeof(via));
       char row[64]{};
       snprintf(row, sizeof(row), "%-6s %-10s via %-10s q=%u\r", route.alias, node, via, route.quality);
       sendNodeText(chIdx, row);
@@ -2916,7 +2916,7 @@ void Tnc::handleDedCommand(uint8_t channel, const char* command, size_t len) {
     unsigned value = 0;
     if (ded::parseNumber(arg, 2, value)) dedTimestamp_ = static_cast<uint8_t>(value);
     else if (!setDedTimestamp(arg)) {
-      sendDedText(channel, 2, "INVALID PARAMETER");
+      sendDedText(channel,  2, "INVALID PARAMETER");
       return;
     }
     saveDedConfig();
@@ -3430,10 +3430,10 @@ void Tnc::printBeacon() const {
   Serial.print("beacon path=");
   if (beacon_.pathCount == 0) { Serial.println("off"); return; }
   for (uint8_t i = 0; i < beacon_.pathCount; ++i) {
-    char path[12]{};
-    ax25::formatAddress(beacon_.path[i], path, sizeof(path));
+    char call[12]{};
+    ax25::formatAddress(beacon_.path[i], call, sizeof(call));
     if (i > 0) Serial.print(",");
-    Serial.print(path);
+    Serial.print(call);
   }
   Serial.println();
 }
@@ -3547,13 +3547,13 @@ void Tnc::fillDisplayInfo(display::DisplayInfo& out) const {
   // ---- page 1 ----
   ax25::formatAddress(local_, out.callsign, sizeof(out.callsign));
 
-  const char* mname = serialModeName();
-  size_t mi = 0;
-  for (; mname[mi] && mi < sizeof(out.mode) - 1; ++mi) {
-    const char c = mname[mi];
-    out.mode[mi] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 32) : c;
+  const char* modeLabel = "?";
+  switch (serialMode_) {
+    case SerialMode::Console: modeLabel = "CONSOLE"; break;
+    case SerialMode::Kiss:    modeLabel = "KISS"; break;
+    case SerialMode::Wa8ded:  modeLabel = "WA8DED"; break;
   }
-  out.mode[mi] = '\0';
+  snprintf(out.mode, sizeof(out.mode), "%s", modeLabel);
 
   out.freqMHz  = radioConfig_.frequencyMHz;
   out.sf       = radioConfig_.spreadingFactor;
@@ -3591,8 +3591,10 @@ void Tnc::fillDisplayInfo(display::DisplayInfo& out) const {
   out.dedSelectedChannel = dedSelectedChannel_;
   out.dedLastCallsignChannel = dedLastCallsignChannel_;
   strncpy(out.dedLastCallsign, dedLastCallsign_, sizeof(out.dedLastCallsign) - 1);
+  out.dedLastCallsign[sizeof(out.dedLastCallsign) - 1] = '\0';
   out.dedLastConnectChannel = dedLastConnectChannel_;
   strncpy(out.dedLastConnect, dedLastConnect_, sizeof(out.dedLastConnect) - 1);
+  out.dedLastConnect[sizeof(out.dedLastConnect) - 1] = '\0';
 
   // ---- page 3: AX.25 stats aggregated across all channels ----
   out.l2Retries    = 0;
@@ -3690,7 +3692,7 @@ void Tnc::loadSettings() {
     settingsReady_ = true;
 #endif
     prefs.getString("callsign", savedCallsign_, sizeof(savedCallsign_));
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  #if defined(AXLORA_RELAY)
     if (prefs.isKey("manager")) {
       prefs.getString("manager", manager_, sizeof(manager_));
       copySanitizedNodeText(manager_, sizeof(manager_), manager_);
@@ -3753,23 +3755,27 @@ void Tnc::loadSettings() {
     dedEcho_             = prefs.getBool  ("d_echo",   dedEcho_);
     dedAutoLf_           = prefs.getBool  ("d_autolf", dedAutoLf_);
     dedTimestamp_        = prefs.getUChar ("d_ts",     dedTimestamp_);
-    dedFlags_            = prefs.getBool("d_flags", false);
-    dedUiPoll_           = prefs.getBool("d_uipoll", false);
-    dedModemMode_        = prefs.getUChar("d_modem", 3);
-    dedHdlcBaud_         = prefs.getUShort("d_hbaud", 1200);
-    dedTerminalBaud_     = prefs.getUShort("d_tbaud", 9600);
-    dedEightBitTerminal_ = prefs.getBool  ("d_8bit",   dedEightBitTerminal_);
-    dedValidateCallsign_ = prefs.getBool  ("d_valcs",  dedValidateCallsign_);
-    dedCtextMode_        = prefs.getUChar ("d_ctext",  dedCtextMode_);
-    dedUnattended_       = dedCtextMode_ != 0;
-    prefs.getString("d_utext",  dedUnattendedText_,  sizeof(dedUnattendedText_));
-    copySanitizedNodeText(dedUnattendedText_, sizeof(dedUnattendedText_), dedUnattendedText_);
-    prefs.getString("d_mon",    dedMonitorMode_,      sizeof(dedMonitorMode_));
-    monitorEnabled_ = (strchr(dedMonitorMode_, 'N') == nullptr);
-    char monitorFilter[96]{};
-    prefs.getString("d_mfilter", monitorFilter, sizeof(monitorFilter));
-    if (monitorFilter[0] != '\0' && !setDedMonitor(monitorFilter))
-      LOG_WARN("invalid saved WA8DED monitor callsign filter");
+    prefs.putBool("d_flags", dedFlags_);
+    prefs.putBool("d_uipoll", dedUiPoll_);
+    prefs.putUChar("d_modem", dedModemMode_);
+    prefs.putUShort("d_hbaud", dedHdlcBaud_);
+    prefs.putUShort("d_tbaud", dedTerminalBaud_);
+    prefs.putBool  ("d_8bit",   dedEightBitTerminal_);
+    prefs.putBool  ("d_valcs",  dedValidateCallsign_);
+    prefs.putUChar ("d_ctext",  dedCtextMode_);
+    prefs.putString("d_utext",  dedUnattendedText_);
+    prefs.putString("d_mon",    dedMonitorMode_);
+    char filter[96]{};
+    if (dedMonitorCallFilter_ != '\0') {
+      filter[0] = dedMonitorCallFilter_;
+      for (uint8_t i = 0; i < dedMonitorCallCount_; ++i) {
+        char call[12]{};
+        ax25::formatAddress(dedMonitorCalls_[i], call, sizeof(call));
+        const size_t pos = strlen(filter);
+        snprintf(filter + pos, sizeof(filter) - pos, " %s", call);
+      }
+    }
+    prefs.putString("d_mfilter", filter);
     char uproto[16]{};
     prefs.getString("d_uproto", uproto, sizeof(uproto));
     if (uproto[0] != '\0') textToAddress(uproto, dedUnprotoDestination_);
@@ -3880,16 +3886,27 @@ void Tnc::saveDedConfig() {
   }
   prefs.putString("d_mfilter", filter);
   char uproto[16]{};
-  addressToText(dedUnprotoDestination_, uproto, sizeof(uproto));
-  prefs.putString("d_uproto", uproto);
-  char path[96]{};
-  for (uint8_t i = 0; i < dedUnprotoPathCount_; ++i) {
-    char call[12]{};
-    ax25::formatAddress(dedUnprotoPath_[i], call, sizeof(call));
-    const size_t pos = strlen(path);
-    snprintf(path + pos, sizeof(path) - pos, "%s%s", i == 0 ? "" : " ", call);
+  prefs.getString("d_uproto", uproto, sizeof(uproto));
+  if (uproto[0] != '\0') textToAddress(uproto, dedUnprotoDestination_);
+  char savedPath[96]{};
+  prefs.getString("d_upath", savedPath, sizeof(savedPath));
+  if (savedPath[0] != '\0') {
+    char destination[12]{}, value[128]{};
+    ax25::formatAddress(dedUnprotoDestination_, destination, sizeof(destination));
+    snprintf(value, sizeof(value), "%s %s", destination, savedPath);
+    ax25::Address parsedDestination{}, path[ax25::MAX_REPEATERS]{};
+    uint8_t count = 0;
+    if (parseDedPath(value, parsedDestination, path, count, false)) {
+      memcpy(dedUnprotoPath_, path, sizeof(path));
+      dedUnprotoPathCount_ = count;
+    } else {
+      LOG_WARN("invalid saved WA8DED unproto path");
+    }
   }
-  prefs.putString("d_upath", path);
+  baudKiss_ = prefs.getULong("baud_kiss", 9600U);
+  baudDed_  = prefs.getULong("baud_ded",  9600U);
+  if (!isValidBaud(baudKiss_)) baudKiss_ = 9600U;
+  if (!isValidBaud(baudDed_))  baudDed_  = 9600U;
   prefs.end();
 }
 

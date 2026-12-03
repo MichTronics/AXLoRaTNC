@@ -9,7 +9,7 @@
 #define IRAM_ATTR
 #endif
 
-#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HTIT_WB32LAF)
 
 namespace axlora::radio {
 namespace {
@@ -71,6 +71,17 @@ class Sx1262Driver final : public Driver {
       LOG_ERR("SX1262 configuration failed: %d", configState);
       return Result::HardwareError;
     }
+#elif defined(AXLORA_VARIANT_HELTEC_V3)
+    const int16_t currentLimitState = radio_.setCurrentLimit(variant::DEFAULT_CURRENT_LIMIT_MA);
+    if (currentLimitState != RADIOLIB_ERR_NONE) {
+      LOG_ERR("SX1262 current limit configuration failed: %d", currentLimitState);
+      return Result::HardwareError;
+    }
+    const int16_t rfSwitchState = radio_.setDio2AsRfSwitch(variant::USE_DIO2_RF_SWITCH);
+    if (rfSwitchState != RADIOLIB_ERR_NONE) {
+      LOG_ERR("SX1262 DIO2 RF switch configuration failed: %d", rfSwitchState);
+      return Result::HardwareError;
+    }
 #else
     radio_.setDio2AsRfSwitch(variant::USE_DIO2_RF_SWITCH);
 #endif
@@ -112,7 +123,16 @@ class Sx1262Driver final : public Driver {
     }
     setTxLed(true);
     const int16_t state = radio_.transmit(const_cast<uint8_t*>(data), len);
+#if defined(AXLORA_VARIANT_HELTEC_V3)
+    txLedHolding_ = state == RADIOLIB_ERR_NONE;
+    if (txLedHolding_) {
+      txLedHoldStartedMs_ = util::nowMs();
+    } else {
+      setTxLed(false);
+    }
+#else
     setTxLed(false);
+#endif
     rxFlag_ = false;          // clear any RX interrupt that fired during TX
     const int16_t receiveState = radio_.startReceive();
     if (state != RADIOLIB_ERR_NONE) {
@@ -135,6 +155,12 @@ class Sx1262Driver final : public Driver {
   }
 
   Result receive(RxPacket& packet) override {
+#if defined(AXLORA_VARIANT_HELTEC_V3)
+    if (txLedHolding_ && util::elapsed(util::nowMs(), txLedHoldStartedMs_, kTxLedHoldMs)) {
+      setTxLed(false);
+      txLedHolding_ = false;
+    }
+#endif
     updateRxLed();
     if (!rxFlag_) return Result::NoPacket;
     rxFlag_ = false;
@@ -257,6 +283,11 @@ class Sx1262Driver final : public Driver {
   uint32_t lastTxMs_      = 0;
   uint32_t lastAirTimeMs_ = 0;
   uint32_t rxLedOffMs_    = 0;
+#if defined(AXLORA_VARIANT_HELTEC_V3)
+  static constexpr uint32_t kTxLedHoldMs = 500;
+  uint32_t txLedHoldStartedMs_ = 0;
+  bool txLedHolding_ = false;
+#endif
   bool dutyCycleEnabled_  = true;
   uint32_t dutyCyclePpm_  = variant::DUTY_CYCLE_PPM;
 };

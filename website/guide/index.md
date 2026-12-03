@@ -6,10 +6,12 @@
 |---|---|---|---|---|
 | ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested |
 | Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ⚠ not tested |
+| Heltec WiFi LoRa 32 V3.2 | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested |
 | TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested |
 | LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
 | LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
-| BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ⚠ not tested |
+| BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
+| [Seeed SenseCAP Solar](#install-on-sensecap-solar) | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental digipeater |
 
 For Station G2, `radio power` is the SX1262 drive level, **not** the amplified output. The 7 dBm default produces approximately 27 dBm at 915 MHz or 28 dBm at 868 MHz; output can reach several watts. Check the [manufacturer's measurements](https://wiki.bqvoy.com/en/meshtastic/station-g2), use a suitable load and comply with local frequency, power and duty-cycle limits. The radio defaults are 869.4625 MHz, 62.5 kHz bandwidth, SF7 and coding rate 4/5. Saved settings take precedence; `radio reset` restores all radio defaults. This firmware uses AXLoRaTNC AX.25-over-LoRa framing, not MeshCore's radio protocol.
 
@@ -21,10 +23,31 @@ No software installation needed. Works in **Chrome** and **Edge** (Web Serial AP
 
 👉 **[Open the web installer](/flash/)**
 
-1. Select your board
-2. Click **Install AXLoRaTNC**
-3. Pick the COM port of your ESP32
-4. Wait for the flash to complete (~30 s)
+1. Choose **Stable** or **Dev**, then select your ESP32 board.
+2. Leave **Firmware profile** on **TNC** for a host modem, or choose **Digipeater** on **Dev** for a [standalone relay](./digipeater.md#standalone-relay).
+3. Click **Install AXLoRaTNC** and select your board's serial port.
+4. Wait for flashing to complete.
+
+### Install on SenseCAP Solar
+
+The SenseCAP uses USB serial DFU. In Chrome or Edge, open the [web installer](/flash/) and select **Seeed SenseCAP Solar**. Choose **Dev** if Stable does not yet have a package. Connect the node with a USB data cable, close any serial monitor, and double-press **RST** to enter DFU mode. Click **Flash via USB**, select the new DFU serial port, and keep the cable connected until flashing completes. No UF2 copy or separate flash erase is required for this route.
+
+Browser flashing uses the [MeshCore serial DFU module](https://github.com/meshcore-dev/flasher.meshcore.io/blob/45a5257bf792b11a83f4c51c18d4f312addfb677/lib/dfu.js) and has been verified on hardware. Radio operation and automatic battery shutdown and recovery are still experimental.
+
+#### Command-line alternative
+
+1. Select **Seeed SenseCAP Solar** in the [web installer](/flash/) and download the DFU ZIP for your channel. Choose **Dev** if Stable does not yet have a download. Do not extract the ZIP.
+2. Install `adafruit-nrfutil` (for example, `pipx install adafruit-nrfutil`). Connect the node with a USB data cable and close any serial monitor.
+3. Double-press **RST** to enter DFU mode. Identify the new bootloader serial port (`ls /dev/ttyACM*` on Linux, Device Manager on Windows, or `ls /dev/cu.*` on macOS).
+4. Run this command from the download directory, replacing `/dev/ttyACM0` with the bootloader port:
+
+	```sh
+	adafruit-nrfutil dfu serial --package AXLoRaTNC-sensecap_solar-dfu.zip --port /dev/ttyACM0 --baudrate 115200 --singlebank
+	```
+
+5. Wait for `Device programmed` before disconnecting. Then follow the [standalone relay guide](./digipeater.md#standalone-relay).
+
+To build the package yourself, run `pio run -e sensecap_solar` and use `.pio/build/sensecap_solar/firmware.zip` in the same DFU command. When you enter DFU manually, use its current port and omit `--touch 1200`. If the serial port is missing or inaccessible, see [Seeed's USB and DFU troubleshooting](https://wiki.seeedstudio.com/get_started_with_meshtastic_solar_node/#flash-firmware). Use the AXLoRaTNC application ZIP, not the bootloader recovery ZIP from Seeed. Battery shutdown and recovery still require hardware testing before unattended use.
 
 ---
 
@@ -123,7 +146,8 @@ AXLoRaTNC works with any standard KISS or WA8DED host application:
 - [Radio config](/guide/radio-config) — change frequency, bandwidth, SF, TX power
 - [KISS mode](/guide/kiss) — kissattach, Dire Wolf, port settings
 - [LinFBB / F6FBB KISS](/guide/fbb-kiss) — recommended BBS setup
-- [APRS](/guide/aprs) — position beacons, digipeater, mheard table
+- [APRS](/guide/aprs) — position beacons and mheard table
+- [Digipeater](/guide/digipeater) — relay firmware, AX.25 VIA paths and remote commands
 - [WA8DED hostmode](/guide/wa8ded) — legacy hostmode compatibility
 - [NET/ROM & BBS](/guide/netrom-bbs) — node shell, mailbox
 - [BPQ / LinBPQ setup](/guide/bpq) — complete working config

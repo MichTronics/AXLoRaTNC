@@ -30,9 +30,18 @@ jobs:
         include:
           - env: devkitv1_e22
           - env: heltec_v3
+          - env: HTIT-WB32LAF
           - env: tbeam
           - env: lilygo_t3_v161
           - env: station_g2
+          - env: sensecap_solar
+          - env: devkitv1_e22_relay
+          - env: heltec_v3_relay
+          - env: HTIT-WB32LAF_relay
+          - env: tbeam_relay
+          - env: lilygo_t3_v161_relay
+          - env: tbeam_supreme_433_relay
+          - env: station_g2_relay
 
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +67,10 @@ jobs:
       - name: Collect binaries
         run: |
           mkdir -p staging
+          if [ "${{ matrix.env }}" = sensecap_solar ]; then
+            cp .pio/build/sensecap_solar/firmware.zip staging/AXLoRaTNC-sensecap_solar-dfu.zip
+            exit 0
+          fi
           for f in firmware.bin bootloader.bin partitions.bin; do
             src=".pio/build/${{ matrix.env }}/$f"
             [ -f "$src" ] && cp "$src" staging/ || true
@@ -119,6 +132,8 @@ jobs:
             --artifacts _artifacts/ \
             --output    "$FW_OUT" \
             --version   "${{ steps.meta.outputs.version }}"
+          mkdir -p "$FW_OUT/sensecap_solar"
+          cp _artifacts/firmware-sensecap_solar/AXLoRaTNC-sensecap_solar-dfu.zip "$FW_OUT/sensecap_solar/"
 
       # ── Package & upload release assets (stable only) ─────────────────────
       - name: Create per-variant ZIPs
@@ -133,12 +148,13 @@ jobs:
             echo "Packaged $env"
           done
 
-      - name: Upload ZIPs to GitHub Release
+      - name: Upload firmware to GitHub Release
         if: github.event_name == 'release'
         run: |
           for zip in AXLoRaTNC-*.zip; do
             [ -f "$zip" ] && gh release upload "${{ github.ref_name }}" "$zip" --clobber
           done
+          gh release upload "${{ github.ref_name }}" _fw/firmware/sensecap_solar/AXLoRaTNC-sensecap_solar-dfu.zip --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

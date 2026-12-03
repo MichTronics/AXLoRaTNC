@@ -32,6 +32,7 @@ export default defineConfig({
           { text: 'LinFBB / F6FBB KISS', link: '/guide/fbb-kiss' },
           { text: 'WA8DED hostmode',    link: '/guide/wa8ded' },
           { text: 'APRS',               link: '/guide/aprs' },
+          { text: 'Digipeater',         link: '/guide/digipeater' },
           { text: 'NET/ROM & BBS',      link: '/guide/netrom-bbs' },
           { text: 'BPQ / LinBPQ setup', link: '/guide/bpq' },
         ],

@@ -51,7 +51,7 @@ struct TncTestAccess {
 #if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   static void nodeLine(Tnc& modem, const char* text) { modem.handleNodeLine(0, text); }
 #endif
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_RELAY)
   static void relayResponses(Tnc& modem, uint8_t channel) { modem.serviceRelayResponses(channel); }
   static void input(Tnc& modem, uint8_t channel, const char* text) {
     modem.processNodeInput(channel, reinterpret_cast<const uint8_t*>(text), strlen(text));
@@ -865,18 +865,24 @@ void testSolarMheardAge() {
   assert(row.find("1 hour ago") != std::string::npos);
   assert(row.find("1 hour ago", row.find("1 hour ago") + 1) != std::string::npos);
 }
+#endif
 
-void testSolarRelay() {
+#if defined(AXLORA_RELAY)
+void testRelay() {
   testMillis = 0;
   Preferences::values.clear();
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   Preferences::failBegin = true;
   static tnc::Tnc unavailable;
   unavailable.begin("N1DIG");
   assert(!unavailable.settingsReady());
   Preferences::failBegin = false;
+#endif
   static tnc::Tnc relay;
   relay.begin("N1DIG");
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   assert(relay.settingsReady());
+#endif
   char manager[] = "manager Example Operator";
   tnc::TncTestAccess::console(relay, manager);
   assert(Preferences::values.at("axloratnc:manager").text == "Example Operator");
@@ -951,10 +957,15 @@ void testSolarRelay() {
   assert(tnc::TncTestAccess::relayDrained(relay, 0));
   assert(lines == 21);
 
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   assert(variant::batteryPercentageFromMillivolts(3000) == 0);
   assert(variant::batteryPercentageFromMillivolts(3750) == 50);
   assert(variant::batteryPercentageFromMillivolts(4200) == 100);
   assert(variant::batteryPercentageFromMillivolts(4500) == 100);
+  const std::string battery = "Battery: 3.975 V (75%)";
+#else
+  const std::string battery = "Battery: unavailable";
+#endif
 
   radio::stats().txOk = 8;
   radio::stats().rxOk = 19;
@@ -963,10 +974,12 @@ void testSolarRelay() {
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
   assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen) ==
-         "Battery: 3.975 V (75%)  TX: 8  RX: 19  Uptime: 01 hour and 01 minute\r");
+         battery + "  TX: 8  RX: 19  Uptime: 01 hour and 01 minute\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   variant::testBatteryAvailable = false;
+#endif
   testMillis = (23UL * 60 + 59) * 60000;
   tnc::TncTestAccess::input(relay, 0, "//I\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
@@ -975,13 +988,15 @@ void testSolarRelay() {
          "Battery: unavailable  TX: 8  RX: 19  Uptime: 23 hours and 59 minutes\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   variant::testBatteryAvailable = true;
+#endif
   testMillis = 24UL * 60 * 60000;
   tnc::TncTestAccess::input(relay, 0, "//I\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
   assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen) ==
-         "Battery: 3.975 V (75%)  TX: 8  RX: 19  Uptime: 1 day and 00 hours\r");
+         battery + "  TX: 8  RX: 19  Uptime: 1 day and 00 hours\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
   testMillis = 25UL * 60 * 60000;
@@ -989,7 +1004,7 @@ void testSolarRelay() {
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
   assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen) ==
-         "Battery: 3.975 V (75%)  TX: 8  RX: 19  Uptime: 1 day and 01 hour\r");
+         battery + "  TX: 8  RX: 19  Uptime: 1 day and 01 hour\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
   testMillis = 0xFFFFFF00;
@@ -999,7 +1014,7 @@ void testSolarRelay() {
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
   assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen) ==
-         "Battery: 3.975 V (75%)  TX: 8  RX: 19  Uptime: 49 days and 18 hours\r");
+         battery + "  TX: 8  RX: 19  Uptime: 49 days and 18 hours\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
   while (tnc::TncTestAccess::popRaw(relay, repeated, true)) {}
@@ -1038,7 +1053,9 @@ int main() {
   testMheardAges();
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   testSolarMheardAge();
-  testSolarRelay();
+#endif
+#if defined(AXLORA_RELAY)
+  testRelay();
 #endif
   std::cout << "WA8DED command, monitor, polling and receive-backpressure tests passed\n";
 }
