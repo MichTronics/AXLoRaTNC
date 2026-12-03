@@ -14,13 +14,16 @@ uint8_t seqDistance(uint8_t from, uint8_t to) {
 }  // namespace
 
 void LinkLayer::begin(const L2Config& config, TxCallback tx, DataCallback data, void* ctx,
-                      ReadyCallback ready) {
+                      ReadyCallback ready, bool asynchronousTx) {
   config_ = config;
   if (maxFrame_ == 0 || maxFrame_ > WINDOW_SIZE) maxFrame_ = WINDOW_SIZE;
   tx_ = tx;
   data_ = data;
   ready_ = ready;
   ctx_ = ctx;
+  asynchronousTx_ = asynchronousTx;
+  stopT1();
+  if (++txEpoch_ == 0) ++txEpoch_;
   setState(LinkState::Disconnected);
 }
 
@@ -37,8 +40,9 @@ void LinkLayer::loop() {
       clearReceiveBuffer();
       txQueue_.clear();
       peerBusy_ = false;
-      t1_.stop();
+      stopT1();
       t2_.stop();
+      t3_.stop();
       t2PendingAck_ = false;
       t4_.stop();
       clearRejPending();
@@ -46,7 +50,7 @@ void LinkLayer::loop() {
       setState(LinkState::Disconnected);
       return;
     }
-    ++retryCount_;
+    if (retryCount_ < UINT8_MAX) ++retryCount_;
     ++stats_.retries;
     LOG_PROTO("AX25 T1 expired state=%s retry=%u/%u outstanding=%u",
               stateName(state_), retryCount_, config_.n2, outstandingCount());
@@ -56,7 +60,7 @@ void LinkLayer::loop() {
       setState(LinkState::Recovery);
       LOG_PROTO("AX25 T1 recovery retransmit outstanding=%u", outstandingCount());
       pollRetry();
-    } else if (state_ == LinkState::Recovery && hasOutstanding()) {
+    } else if (state_ == LinkState::Recovery) {
       LOG_PROTO("AX25 T1 recovery retry retransmit outstanding=%u retry=%u", outstandingCount(), retryCount_);
       pollRetry();
     } else if (state_ == LinkState::Connecting) {
@@ -64,7 +68,6 @@ void LinkLayer::loop() {
     } else if (state_ == LinkState::Disconnecting) {
       sendUnnumbered(UFrameType::DISC);
     }
-    t1_.start(config_.t1Ms);
   }
   if ((state_ == LinkState::Connected || state_ == LinkState::Recovery) &&
       rejPending_ &&
@@ -79,19 +82,25 @@ void LinkLayer::loop() {
     LOG_PROTO("AX25 T2 deferred-ACK TX RR NR=%u", vr_);
     sendSupervisory(SFrameType::RR);
   }
-  if (state_ == LinkState::Connected && t3_.expired()) {
+  if (state_ == LinkState::Connected && t3_.expired() &&
+      !hasOutstanding() && !t1_.running() && !waitingTx_) {
     t2_.stop();
     t2PendingAck_ = false;
-    LOG_PROTO("AX25 T3 keepalive TX RR NR=%u", vr_);
-    sendSupervisory(SFrameType::RR);
-    t3_.start(config_.t3Ms);
+    LOG_PROTO("AX25 T3 keepalive TX RR P=1 NR=%u", vr_);
+    retryCount_ = 0;
+    setState(LinkState::Recovery);
+    pollRetry();
+    t3_.stop();
   }
   // T4: probe peer if it has been in RNR (busy) too long
   if (state_ == LinkState::Connected && peerBusy_ && config_.t4Ms > 0 && t4_.expired()) {
     LOG_PROTO("AX25 T4: peer busy timeout, probing with RR P=1");
-    sendSupervisory(SFrameType::RR, true);
-    t1_.start(config_.t1Ms);
-    t4_.start(config_.t4Ms);
+    retryCount_ = 0;
+    t2_.stop();
+    t2PendingAck_ = false;
+    setState(LinkState::Recovery);
+    pollRetry();
+    t4_.stop();
   }
 }
 
@@ -146,7 +155,7 @@ bool LinkLayer::disconnect() {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop();
+    stopT1();
     t2_.stop();
     t3_.stop();
     t4_.stop();
@@ -155,6 +164,7 @@ bool LinkLayer::disconnect() {
     return true;
   }
   retryCount_ = 0;
+  stopT1();
   txQueue_.clear();
   t2_.stop();
   t2PendingAck_ = false;
@@ -221,14 +231,48 @@ void LinkLayer::setMaxFrame(uint8_t maxFrame) {
   maxFrame_ = maxFrame;
 }
 
-void LinkLayer::notifyTxSent() {
-  // Restart T1 from now — corrects for async TX queue delay (CSMA + LoRa airtime).
-  // T1 was started when the frame was queued; restart it when the frame is actually on air.
-  if (t1_.running()) {
-    LOG_PROTO("AX25 T1 restarted from air-TX state=%s t1=%lums", stateName(state_),
-              static_cast<unsigned long>(config_.t1Ms));
+void LinkLayer::stopT1() {
+  t1_.stop();
+  waitingTx_ = 0;
+}
+
+bool LinkLayer::txFrameCurrent(const uint8_t* data, size_t len) const {
+  Frame frame{};
+  if (!decodeFrame(data, len, frame, true)) {
+    LOG_WARN("AX25 queued link frame is invalid");
+    return false;
+  }
+  if (kind(frame.control) != FrameKind::I) return true;
+  for (const WindowSlot& slot : window_) {
+    if (slot.active && ns(slot.frame.control) == ns(frame.control)) return true;
+  }
+  return false;
+}
+
+void LinkLayer::completeTx(uint32_t token, const uint8_t* data, size_t len) {
+  Frame frame{};
+  if (decodeFrame(data, len, frame, true) && kind(frame.control) == FrameKind::I) {
+    for (WindowSlot& slot : window_) {
+      if (slot.active && ns(slot.frame.control) == ns(frame.control)) {
+        slot.sent = true;
+        if (state_ == LinkState::Connected && ns(frame.control) == va_ &&
+            !t1_.running() && !waitingTx_) t1_.start(config_.t1Ms);
+        break;
+      }
+    }
+  }
+  if (token != 0 && token == waitingTx_) {
+    waitingTx_ = 0;
     t1_.start(config_.t1Ms);
   }
+}
+
+void LinkLayer::notifyTxSent(uint32_t token, const uint8_t* data, size_t len) {
+  completeTx(token, data, len);
+}
+
+void LinkLayer::notifyTxFailed(uint32_t token, const uint8_t* data, size_t len) {
+  completeTx(token, data, len);
 }
 
 bool LinkLayer::setLocalAddress(const Address& local) {
@@ -242,7 +286,7 @@ bool LinkLayer::setLocalAddress(const Address& local) {
   vr_ = 0;
   retryCount_ = 0;
   peerBusy_ = false;
-  t1_.stop();
+  stopT1();
   t2_.stop();
   t3_.stop();
   t4_.stop();
@@ -297,13 +341,14 @@ void LinkLayer::receive(const uint8_t* data, size_t len) {
 
 void LinkLayer::setState(LinkState state) {
   if (state_ != state) {
+    if (state == LinkState::Disconnected && ++txEpoch_ == 0) ++txEpoch_;
     state_ = state;
     ++stats_.stateChanges;
     LOG_PROTO("AX25 state=%s", stateName(state_));
   }
 }
 
-bool LinkLayer::transmit(const Frame& frame, bool remember, bool useLinkPath) {
+bool LinkLayer::transmit(const Frame& frame, bool remember, bool useLinkPath, bool timed) {
   if (tx_ == nullptr) {
     return false;
   }
@@ -317,11 +362,26 @@ bool LinkLayer::transmit(const Frame& frame, bool remember, bool useLinkPath) {
   if (!encodeFrame(routed, bytes, sizeof(bytes), len, true)) {
     return false;
   }
+  if (remember && !t1_.running() && !waitingTx_) timed = true;
+  if (timed) {
+    stopT1();
+    if (++nextTxToken_ == 0) ++nextTxToken_;
+    currentTxToken_ = nextTxToken_;
+    waitingTx_ = currentTxToken_;
+  }
+  if (kind(frame.control) == FrameKind::I || kind(frame.control) == FrameKind::S)
+    currentTxEpoch_ = txEpoch_;
   const bool ok = tx_(bytes, len, ctx_);
+  currentTxToken_ = 0;
+  currentTxEpoch_ = 0;
+  if (timed && !ok && remember) {
+    stopT1();
+  } else if (timed && (!ok || !asynchronousTx_)) {
+    waitingTx_ = 0;
+    t1_.start(config_.t1Ms);
+  }
   if (ok && remember) {
     storeOutstanding(routed);
-    retryCount_ = 0;
-    t1_.start(config_.t1Ms);
   }
   return ok;
 }
@@ -375,10 +435,16 @@ uint8_t LinkLayer::outstandingCount() const {
 }
 
 void LinkLayer::retransmitWindow() {
-  for (const WindowSlot& slot : window_) {
-    if (slot.active) {
-      ++stats_.retx;
-      transmit(slot.frame, false);
+  bool timed = true;
+  for (uint8_t offset = 0; offset < WINDOW_SIZE; ++offset) {
+    const uint8_t seq = static_cast<uint8_t>((va_ + offset) & 0x07);
+    for (const WindowSlot& slot : window_) {
+      if (slot.active && ns(slot.frame.control) == seq) {
+        ++stats_.retx;
+        transmit(slot.frame, false, true, timed);
+        timed = false;
+        break;
+      }
     }
   }
 }
@@ -391,7 +457,7 @@ void LinkLayer::pollRetry() {
         Frame frame = slot.frame;
         frame.control = makeI(va_, vr_, true);
         ++stats_.retx;
-        transmit(frame, false);
+        transmit(frame, false, true, true);
         return;
       }
     }
@@ -399,11 +465,11 @@ void LinkLayer::pollRetry() {
   sendSupervisory(SFrameType::RR, true);
 }
 
-bool LinkLayer::retransmitOne(uint8_t nsValue) {
+bool LinkLayer::retransmitOne(uint8_t nsValue, bool timed) {
   for (const WindowSlot& slot : window_) {
     if (slot.active && ns(slot.frame.control) == nsValue) {
       ++stats_.retx;
-      return transmit(slot.frame, false);
+      return transmit(slot.frame, false, true, timed);
     }
   }
   return false;
@@ -413,6 +479,7 @@ void LinkLayer::storeOutstanding(const Frame& frame) {
   for (WindowSlot& slot : window_) {
     if (!slot.active) {
       slot.active = true;
+      slot.sent = !asynchronousTx_;
       slot.frame = frame;
       return;
     }
@@ -515,7 +582,7 @@ bool LinkLayer::sendSupervisoryFrame(SFrameType type, uint8_t nrValue, bool pf, 
   frame.control = makeS(type, nrValue, pf);
   if (type == SFrameType::RR) ++stats_.rrTx;
   if (type == SFrameType::REJ) ++stats_.rejTx;
-  return transmit(frame, false);
+  return transmit(frame, false, true, command && pf && state_ == LinkState::Recovery);
 }
 
 bool LinkLayer::sendSupervisoryNr(SFrameType type, uint8_t nrValue, bool poll) {
@@ -536,11 +603,7 @@ bool LinkLayer::sendUnnumbered(UFrameType type) {
   frame.source = config_.local;
   frame.command = (type == UFrameType::SABM || type == UFrameType::DISC || type == UFrameType::UI);
   frame.control = makeU(type, true);
-  const bool ok = transmit(frame, false);
-  if (ok && (type == UFrameType::SABM || type == UFrameType::DISC)) {
-    t1_.start(config_.t1Ms);
-  }
-  return ok;
+  return transmit(frame, false, true, type == UFrameType::SABM || type == UFrameType::DISC);
 }
 
 void LinkLayer::handleI(const Frame& frame) {
@@ -558,15 +621,10 @@ void LinkLayer::handleI(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop(); t2_.stop(); t2PendingAck_ = false; t4_.stop();
+    stopT1(); t2_.stop(); t2PendingAck_ = false; t4_.stop();
     peerBusy_ = false;
     setState(LinkState::Disconnected);
     return;
-  }
-  if (state_ == LinkState::Recovery) {
-    LOG_PROTO("AX25 I-frame received in recovery, returning to connected");
-    setState(LinkState::Connected);
-    retryCount_ = 0;
   }
   processAck(nr(frame.control));
   if (ns(frame.control) == vr_) {
@@ -617,7 +675,7 @@ void LinkLayer::handleS(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop(); t2_.stop(); t2PendingAck_ = false; t4_.stop();
+    stopT1(); t2_.stop(); t2PendingAck_ = false; t4_.stop();
     peerBusy_ = false;
     setState(LinkState::Disconnected);
     return;
@@ -639,28 +697,32 @@ void LinkLayer::handleS(const Frame& frame) {
     sendSupervisoryFinal(SFrameType::RR, vr_);
   }
   switch (sType(frame.control)) {
-    case SFrameType::RR:
+    case SFrameType::RR: {
       ++stats_.rrRx;
+      const bool wasBusy = peerBusy_;
       if (peerBusy_) {
         peerBusy_ = false;
         t4_.stop();
         LOG_PROTO("AX25 peer RNR cleared");
       }
-      if (state_ == LinkState::Recovery && finalBit) {
+      if (state_ == LinkState::Recovery && finalBit && !frame.command) {
         LOG_PROTO("AX25 recovery complete via RR F=1 outstanding=%u", outstandingCount());
         setState(LinkState::Connected);
         retryCount_ = 0;
+        stopT1();
+        t3_.start(config_.t3Ms);
         if (hasOutstanding()) {
           retransmitWindow();
-          t1_.start(config_.t1Ms);
         } else {
-          t1_.stop();
           fillWindow();
         }
       } else if (state_ == LinkState::Connected && !peerBusy_) {
+        if (wasBusy && hasOutstanding() && !t1_.running() && !waitingTx_)
+          retransmitWindow();
         fillWindow();
       }
       break;
+    }
     case SFrameType::RNR:
       if (!peerBusy_) {
         peerBusy_ = true;
@@ -669,31 +731,40 @@ void LinkLayer::handleS(const Frame& frame) {
         }
         LOG_PROTO("AX25 peer RNR busy");
       }
-      if (state_ == LinkState::Recovery && finalBit) {
+      if (state_ == LinkState::Recovery && finalBit && !frame.command) {
         LOG_PROTO("AX25 recovery: peer busy (RNR F=1), back to connected");
         setState(LinkState::Connected);
         retryCount_ = 0;
-        t1_.stop();
+        stopT1();
+        t3_.start(config_.t3Ms);
+        if (config_.t4Ms > 0) t4_.start(config_.t4Ms);
       }
       break;
     case SFrameType::REJ:
       ++stats_.rejRx;
       peerBusy_ = false;
-      if (state_ == LinkState::Recovery) {
+      if (state_ == LinkState::Recovery && finalBit && !frame.command) {
         setState(LinkState::Connected);
         retryCount_ = 0;
+        stopT1();
+        t3_.start(config_.t3Ms);
       }
-      if (hasOutstanding()) {
+      if (state_ == LinkState::Connected && hasOutstanding()) {
         retransmitWindow();
-        t1_.start(config_.t1Ms);
       }
       break;
     case SFrameType::SREJ:
       peerBusy_ = false;
       ++stats_.srejRx;
       LOG_PROTO("AX25 SREJ received for NS=%u", nr(frame.control));
-      if (retransmitOne(nr(frame.control))) {
-        t1_.start(config_.t1Ms);
+      if (state_ == LinkState::Recovery && finalBit && !frame.command) {
+        setState(LinkState::Connected);
+        retryCount_ = 0;
+        stopT1();
+        t3_.start(config_.t3Ms);
+      }
+      if (state_ == LinkState::Connected) {
+        retransmitOne(nr(frame.control), true);
       }
       break;
     default:
@@ -728,6 +799,10 @@ void LinkLayer::handleU(const Frame& frame) {
 
   if (type == UFrameType::SABM) {
     const bool wasConnected = (state_ == LinkState::Connected || state_ == LinkState::Recovery);
+    const bool samePeer = wasConnected && addressEquals(peer_, frame.source);
+    const bool recovering = samePeer && state_ == LinkState::Recovery;
+    const bool replacePoll = recovering && hasOutstanding();
+    if (!recovering && ++txEpoch_ == 0) ++txEpoch_;
     peer_ = frame.source;
     pathCount_ = frame.repeaterCount;
     for (uint8_t i = 0; i < pathCount_; ++i) {
@@ -744,29 +819,37 @@ void LinkLayer::handleU(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop();
+    if (!recovering) {
+      stopT1();
+      retryCount_ = 0;
+    }
     if (wasConnected) {
       ++resetCount_;
       LOG_PROTO("AX25 SABM rx while %s → sequences reset (re-SABM)", stateName(state_));
     } else {
       LOG_PROTO("AX25 SABM rx state=%s → Connected", stateName(state_));
     }
-    setState(LinkState::Connected);
+    if (!recovering) setState(LinkState::Connected);
     sendUnnumbered(UFrameType::UA);
-    t3_.start(config_.t3Ms);
+    if (!samePeer) t3_.start(config_.t3Ms);
+    if (replacePoll) {
+      stopT1();
+      pollRetry();
+    }
     return;
   }
 
   if (type == UFrameType::UA) {
+    if (!addressEquals(frame.source, peer_)) return;
     if (state_ == LinkState::Connecting) {
       LOG_PROTO("AX25 UA rx → Connected (retry=%u)", retryCount_);
       retryCount_ = 0;
-      t1_.stop();
+      stopT1();
       setState(LinkState::Connected);
       t3_.start(config_.t3Ms);
       fillWindow();
     } else if (state_ == LinkState::Disconnecting) {
-      t1_.stop();
+      stopT1();
       t2_.stop();
       t2PendingAck_ = false;
       t4_.stop();
@@ -785,7 +868,7 @@ void LinkLayer::handleU(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop();
+    stopT1();
     t2_.stop();
     t2PendingAck_ = false;
     t4_.stop();
@@ -799,7 +882,7 @@ void LinkLayer::handleU(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop();
+    stopT1();
     t2_.stop();
     t2PendingAck_ = false;
     t4_.stop();
@@ -816,7 +899,7 @@ void LinkLayer::handleU(const Frame& frame) {
     clearWindow();
     clearReceiveBuffer();
     txQueue_.clear();
-    t1_.stop();
+    stopT1();
     t2_.stop();
     t2PendingAck_ = false;
     t4_.stop();
@@ -886,13 +969,21 @@ void LinkLayer::processAck(uint8_t nrValue) {
     }
   }
   if (ackedAny) {
-    retryCount_ = 0;
-    if (hasOutstanding()) {
-      t1_.start(config_.t1Ms);
-    } else {
-      t1_.stop();
+    if (state_ != LinkState::Recovery) {
+      retryCount_ = 0;
+      if (hasOutstanding()) {
+        stopT1();
+        for (const WindowSlot& slot : window_) {
+          if (slot.active && ns(slot.frame.control) == va_ && slot.sent) {
+            t1_.start(config_.t1Ms);
+            break;
+          }
+        }
+      } else {
+        stopT1();
+      }
+      fillWindow();
     }
-    fillWindow();
   }
 }
 

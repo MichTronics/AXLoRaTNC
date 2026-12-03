@@ -136,6 +136,15 @@ on the first two retries; at/above the threshold, or on later retries,
 the modem polls with RR. Connected host data supports full 256-byte
 frames independently of this threshold.
 
+`N` counts retries after the initial transmission: for example, `N9` allows
+10 attempts. Idle and busy-peer polls use the same limit and report link
+failure if no final response arrives. Repeated incoming SABM requests are
+answered with UA each time; their retry limit is controlled by the sender.
+Repeated SABMs do not postpone the current session's reachability check.
+After a timeout, another SABM can start a new session.
+T1 starts when the relevant frame leaves the radio queue, not while it waits
+for CSMA or duty-cycle availability. KISS clients manage their own link timers.
+
 `H` and binary `S` are invalid in this TFPK variant. Terminal `S n`
 selects a channel and reports its peer. `@Q` and `IPOLL` are not aliases
 for resetting settings or setting packet length.

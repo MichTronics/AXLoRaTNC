@@ -32,15 +32,13 @@
 namespace axlora::tnc {
 namespace {
 
-#if defined(AXLORA_RELAY)
 #if defined(NRF52_PLATFORM)
 // millis() wraps when the 1024 Hz tick counter wraps, before reaching UINT32_MAX.
-static constexpr uint32_t RELAY_TICKS_PER_SECOND = configTICK_RATE_HZ;
-static uint32_t relayUptimeTick() { return xTaskGetTickCount(); }
+static constexpr uint32_t UPTIME_TICKS_PER_SECOND = configTICK_RATE_HZ;
+static uint32_t uptimeTick() { return xTaskGetTickCount(); }
 #else
-static constexpr uint32_t RELAY_TICKS_PER_SECOND = 1000;
-static uint32_t relayUptimeTick() { return millis(); }
-#endif
+static constexpr uint32_t UPTIME_TICKS_PER_SECOND = 1000;
+static uint32_t uptimeTick() { return millis(); }
 #endif
 
 #if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V3)
@@ -49,12 +47,17 @@ static constexpr int FREQUENCY_DECIMALS = 4;
 static constexpr int FREQUENCY_DECIMALS = 3;
 #endif
 
-static void formatUptime(uint32_t ms, char* buf, size_t cap) {
-  const uint32_t s = ms / 1000;
-  snprintf(buf, cap, "%lu:%02lu:%02lu",
-           static_cast<unsigned long>(s / 3600),
-           static_cast<unsigned long>((s % 3600) / 60),
-           static_cast<unsigned long>(s % 60));
+static void formatHeardAge(uint64_t ticks, char* buf, size_t cap) {
+  const uint64_t seconds = ticks / UPTIME_TICKS_PER_SECOND;
+  if (seconds < 60) {
+    snprintf(buf, cap, "<1 min ago");
+    return;
+  }
+  const uint64_t value = seconds < 3600 ? seconds / 60 :
+                         seconds < 86400 ? seconds / 3600 : seconds / 86400;
+  const char* unit = seconds < 3600 ? "min" : seconds < 86400 ? "hour" : "day";
+  snprintf(buf, cap, "%lu %s%s ago", static_cast<unsigned long>(value), unit,
+           seconds >= 3600 && value != 1 ? "s" : "");
 }
 
 void addressToText(const ax25::Address& address, char* out, size_t outCap) {
@@ -190,10 +193,8 @@ static bool isValidBaud(uint32_t baud) {
 // ---------------------------------------------------------------------------
 
 void Tnc::begin(const char* callsign) {
-#if defined(AXLORA_RELAY)
-  relayLastUptimeTicks_ = relayUptimeTick();
-  relayUptimeTicks_ = relayLastUptimeTicks_;
-#endif
+  lastUptimeTicks_ = uptimeTick();
+  uptimeTicks_ = lastUptimeTicks_;
   loadSettings();
   applySerialBaud();
   mailbox_.begin();
@@ -251,7 +252,7 @@ void Tnc::beginLink(uint8_t chIdx, const ax25::Address& local) {
   cfg.n2 = dedRetryLimit_;
   cfg.iPollLength = dedIPollFrameLength_;
   channels_[chIdx].link.begin(cfg, radioTxCallback, dataCallback, &channelCtx_[chIdx],
-                             dataReadyCallback);
+                             dataReadyCallback, true);
   channels_[chIdx].link.setMaxFrame(dedMaxFrame_);
   channels_[chIdx].initialRtt = dedFrack_;
   channels_[chIdx].retryLimit = dedRetryLimit_;
@@ -272,9 +273,7 @@ bool Tnc::setChannelLocal(uint8_t chIdx, const ax25::Address& local) {
 }
 
 void Tnc::loop(bool radioReady) {
-#if defined(AXLORA_RELAY)
-  updateRelayUptime();
-#endif
+  updateUptime();
   if (!radioReady) radioConfigApplied_ = false;
   ++dedRoundsCount_;
   const uint32_t roundsElapsed = millis() - dedRoundsStartMs_;
@@ -349,6 +348,8 @@ bool Tnc::transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx) {
       tx.len = len;
       tx.source = chIdx;
       tx.destination = channels_[chIdx].loopbackPeer;
+      tx.linkToken = channels_[chIdx].link.currentTxToken();
+      tx.linkEpoch = channels_[chIdx].link.currentTxEpoch();
       if (!loopbackTxQueue_.push(tx)) {
         LOG_WARN("loopback tx queue full");
         return false;
@@ -372,7 +373,10 @@ void Tnc::serviceLoopbackTx() {
     if (!loopbackTxQueue_.pop(tx)) break;
     if (channels_[tx.source].loopbackPeer != tx.destination ||
         channels_[tx.destination].loopbackPeer != tx.source) continue;
-    channels_[tx.source].link.notifyTxSent();
+    ax25::LinkLayer& source = channels_[tx.source].link;
+    if (!source.txTokenCurrent(tx.linkToken) || !source.txEpochCurrent(tx.linkEpoch) ||
+        (tx.linkEpoch && !source.txFrameCurrent(tx.data, tx.len))) continue;
+    source.notifyTxSent(tx.linkToken, tx.data, tx.len);
     channels_[tx.destination].link.receive(tx.data, tx.len);
   }
   if (!loopbackTxQueue_.empty()) return;
@@ -408,6 +412,10 @@ bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_
   }
   tx.notBeforeMs = axlora::util::nowMs() + delayMs;
   tx.chIdx = chIdx;
+  if (chIdx < CHANNEL_COUNT) {
+    tx.linkToken = channels_[chIdx].link.currentTxToken();
+    tx.linkEpoch = channels_[chIdx].link.currentTxEpoch();
+  }
   tx.id = rawTxNextId_++;
   tx.priority = rawFramePriority(tx.data, tx.len);
 
@@ -463,6 +471,13 @@ void Tnc::serviceRawTx(bool radioReady) {
     queue = &rawTxQueue_;
     if (!queue->peek(tx)) return;
   }
+  if (tx.chIdx < CHANNEL_COUNT &&
+      (!channels_[tx.chIdx].link.txTokenCurrent(tx.linkToken) ||
+       !channels_[tx.chIdx].link.txEpochCurrent(tx.linkEpoch) ||
+       (tx.linkEpoch && !channels_[tx.chIdx].link.txFrameCurrent(tx.data, tx.len)))) {
+    queue->pop(tx);
+    return;
+  }
   if (static_cast<int32_t>(now - tx.notBeforeMs) < 0) {
     nextRawTxAttemptMs_ = tx.notBeforeMs;
     return;
@@ -499,9 +514,8 @@ void Tnc::serviceRawTx(bool radioReady) {
       emitKissData(tx.data, tx.len - 2);
     }
 #endif
-    // Restart T1 from now — frame is on air. Corrects for CSMA + LoRa airtime delay.
     if (tx.chIdx < CHANNEL_COUNT) {
-      channels_[tx.chIdx].link.notifyTxSent();
+      channels_[tx.chIdx].link.notifyTxSent(tx.linkToken, tx.data, tx.len);
     }
     nextRawTxAttemptMs_ = axlora::util::nowMs();
     LINFBB_TRACE("LORA_TX_DONE id=%lu raw_tx=%lu", static_cast<unsigned long>(tx.id),
@@ -515,6 +529,8 @@ void Tnc::serviceRawTx(bool radioReady) {
   }
   LOG_WARN("radio tx failed: %s", radio::resultName(result));
   queue->pop(tx);
+  if (tx.chIdx < CHANNEL_COUNT)
+    channels_[tx.chIdx].link.notifyTxFailed(tx.linkToken, tx.data, tx.len);
   ++rawTxQueueDrops_;
 }
 
@@ -1698,18 +1714,17 @@ void Tnc::checkLinkStatusEvents() {
       cs.link.setMaxFrame(dedMaxFrame_);
     }
 
-    if (state == ax25::LinkState::Disconnected || state == ax25::LinkState::Recovery) {
+    if (state == ax25::LinkState::Disconnected) {
       channels_[i].nodeGreetingSent = false;
       channels_[i].shellMode        = ShellMode::Node;
       channels_[i].nodeLinePos      = 0;
       channels_[i].composeBodyPos   = 0;
-    #if defined(AXLORA_RELAY)
-      if (state == ax25::LinkState::Disconnected) {
+#if defined(AXLORA_RELAY)
         cs.relayGreetingPending = false;
         cs.relayInfoPending = false;
+        cs.relayCstatusPending = false;
         cs.relayDisconnectPending = false;
         cs.relayMheardPending = false;
-      }
 #endif
     }
 
@@ -1721,13 +1736,15 @@ void Tnc::checkLinkStatusEvents() {
         case ax25::LinkState::Connecting:
           Serial.printf("*** ch%u Connecting to %s\n", channel, peer); break;
         case ax25::LinkState::Connected:
-          Serial.printf("*** ch%u Connected to %s\n", channel, peer); break;
+          if (prevState != ax25::LinkState::Recovery)
+            Serial.printf("*** ch%u Connected to %s\n", channel, peer);
+          break;
         case ax25::LinkState::Disconnecting:
           Serial.printf("*** ch%u Disconnecting from %s\n", channel, peer); break;
         case ax25::LinkState::Disconnected:
           Serial.printf("*** ch%u Disconnected from %s\n", channel, peer); break;
         case ax25::LinkState::Recovery:
-          Serial.printf("*** ch%u Link failure with %s\n", channel, peer); break;
+          break;
         default: break;
       }
     }
@@ -1827,6 +1844,9 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
         cs.relayMheardIndex = 0;
       } else if (strcasecmp(cs.nodeLine, "//I") == 0) {
         cs.relayInfoPending = true;
+      } else if (strcasecmp(cs.nodeLine, "//CS") == 0 ||
+                 strcasecmp(cs.nodeLine, "//CSTATUS") == 0) {
+        cs.relayCstatusPending = true;
       } else if (strcasecmp(cs.nodeLine, "//Q") == 0) {
         cs.relayDisconnectPending = true;
         cs.nodeLinePos = 0;
@@ -1852,13 +1872,13 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
   }
 }
 
-#if defined(AXLORA_RELAY)
-void Tnc::updateRelayUptime() {
-  const uint32_t now = relayUptimeTick();
-  relayUptimeTicks_ += static_cast<uint32_t>(now - relayLastUptimeTicks_);
-  relayLastUptimeTicks_ = now;
+void Tnc::updateUptime() const {
+  const uint32_t now = uptimeTick();
+  uptimeTicks_ += static_cast<uint32_t>(now - lastUptimeTicks_);
+  lastUptimeTicks_ = now;
 }
 
+#if defined(AXLORA_RELAY)
 void Tnc::serviceRelayResponses(uint8_t chIdx) {
   ChannelState& cs = channels_[chIdx];
   if (cs.link.state() != ax25::LinkState::Connected) return;
@@ -1891,8 +1911,8 @@ void Tnc::serviceRelayResponses(uint8_t chIdx) {
                static_cast<unsigned>(variant::batteryPercentageFromMillivolts(millivolts)));
     }
 #endif
-    updateRelayUptime();
-    const uint64_t totalMinutes = relayUptimeTicks_ / (RELAY_TICKS_PER_SECOND * 60UL);
+    updateUptime();
+    const uint64_t totalMinutes = uptimeTicks_ / (UPTIME_TICKS_PER_SECOND * 60UL);
     const unsigned long totalHours = static_cast<unsigned long>(totalMinutes / 60);
     char uptime[48]{};
     if (totalHours >= 24) {
@@ -1914,21 +1934,55 @@ void Tnc::serviceRelayResponses(uint8_t chIdx) {
     if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), strlen(text))) return;
     cs.relayInfoPending = false;
   }
+  if (cs.relayCstatusPending) {
+    char text[CHANNEL_COUNT * 32 + 48]{};
+    constexpr char header[] = "Active connections:\r";
+    memcpy(text, header, sizeof(header));
+    size_t length = sizeof(header) - 1;
+    bool foundConnection = false;
+    for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) {
+      const ax25::LinkLayer& link = channels_[i].link;
+      if (link.state() != ax25::LinkState::Connected) continue;
+      char peer[12]{};
+      ax25::formatAddress(link.peer(), peer, sizeof(peer));
+      const size_t remaining = sizeof(text) - length;
+      const int written = snprintf(text + length, remaining, "Channel %u: %s\r",
+                                   static_cast<unsigned>(i + 1), peer);
+      if (written < 0 || static_cast<size_t>(written) >= remaining) {
+        LOG_ERR("relay connection status formatting failed");
+        return;
+      }
+      length += static_cast<size_t>(written);
+      foundConnection = true;
+    }
+    if (!foundConnection) {
+      const size_t remaining = sizeof(text) - length;
+      const int written = snprintf(text + length, remaining, "No active connections\r");
+      if (written < 0 || static_cast<size_t>(written) >= remaining) {
+        LOG_ERR("relay connection status formatting failed");
+        return;
+      }
+      length += static_cast<size_t>(written);
+    }
+    if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), length)) return;
+    cs.relayCstatusPending = false;
+  }
   if (!cs.relayMheardPending) return;
   if (cs.relayMheardIndex == 0) {
-    const char* header = "callsign   dest       first    last     fr  rssi  snr\r";
+    const char* header = "callsign   dest       first ago        last ago         fr  rssi  snr\r";
     if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(header), strlen(header))) return;
     ++cs.relayMheardIndex;
   }
   while (cs.relayMheardIndex <= sizeof(mheard_) / sizeof(mheard_[0])) {
     const MheardEntry& entry = mheard_[cs.relayMheardIndex - 1];
     if (entry.active) {
-      char src[12]{}, dst[12]{}, first[16]{}, last[16]{}, row[96]{};
+      char src[12]{}, dst[12]{}, first[24]{}, last[24]{}, row[128]{};
       ax25::formatAddress(entry.source, src, sizeof(src));
       ax25::formatAddress(entry.destination, dst, sizeof(dst));
-      formatUptime(entry.firstHeardMs, first, sizeof(first));
-      formatUptime(entry.lastHeardMs, last, sizeof(last));
-      snprintf(row, sizeof(row), "%-10s %-10s %s %s %3lu %5.1f %5.1f\r",
+      updateUptime();
+      formatHeardAge(uptimeTicks_ - entry.firstHeardTicks, first, sizeof(first));
+      formatHeardAge(uptimeTicks_ - entry.lastHeardTicks, last, sizeof(last));
+      snprintf(row, sizeof(row), "%-10s %-10s %-16s %-16s %3lu %5.1f %5.1f\r",
                src, dst, first, last, static_cast<unsigned long>(entry.frames),
                static_cast<double>(entry.lastRssi), static_cast<double>(entry.lastSnr));
       if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(row), strlen(row))) return;
@@ -1966,16 +2020,17 @@ void Tnc::handleNodeLine(uint8_t chIdx, const char* line) {
       sendNodeText(chIdx, row);
     }
   } else if (strcmp(cmd, "MHEARD") == 0) {
-    sendNodeText(chIdx, "callsign   dest       first    last     fr  rssi  snr\r");
+    sendNodeText(chIdx, "callsign   dest       first ago        last ago         fr  rssi  snr\r");
+    updateUptime();
     for (const MheardEntry& entry : mheard_) {
       if (!entry.active) continue;
-      char src[12]{}, dst[12]{}, first[10]{}, last[10]{};
+      char src[12]{}, dst[12]{}, first[24]{}, last[24]{};
       ax25::formatAddress(entry.source,      src, sizeof(src));
       ax25::formatAddress(entry.destination, dst, sizeof(dst));
-      formatUptime(entry.firstHeardMs, first, sizeof(first));
-      formatUptime(entry.lastHeardMs,  last,  sizeof(last));
-      char row[80]{};
-      snprintf(row, sizeof(row), "%-10s %-10s %s %s %3lu %5.1f %5.1f\r",
+      formatHeardAge(uptimeTicks_ - entry.firstHeardTicks, first, sizeof(first));
+      formatHeardAge(uptimeTicks_ - entry.lastHeardTicks, last, sizeof(last));
+      char row[128]{};
+      snprintf(row, sizeof(row), "%-10s %-10s %-16s %-16s %3lu %5.1f %5.1f\r",
                src, dst, first, last,
                static_cast<unsigned long>(entry.frames),
                static_cast<double>(entry.lastRssi),
@@ -2255,7 +2310,8 @@ void Tnc::handleDedTerminalLine(const char* line, bool command) {
     }
     const uint8_t chIdx = dedSelectedChannel_ - 1;
     bool ok = false;
-    if (channels_[chIdx].link.state() == ax25::LinkState::Connected) {
+    if (channels_[chIdx].link.state() == ax25::LinkState::Connected ||
+        channels_[chIdx].link.state() == ax25::LinkState::Recovery) {
       ok = sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), len);
     } else {
       ok = channels_[chIdx].link.sendUi(dedUnprotoDestination_,
@@ -2369,7 +2425,8 @@ void Tnc::printDedTerminalStatus(int channel) const {
     const uint8_t chIdx = static_cast<uint8_t>(ch - 1);
     char peer[12]{};
     ax25::formatAddress(channels_[chIdx].link.peer(), peer, sizeof(peer));
-    const bool connected = channels_[chIdx].link.state() == ax25::LinkState::Connected;
+    const bool connected = channels_[chIdx].link.state() == ax25::LinkState::Connected ||
+                           channels_[chIdx].link.state() == ax25::LinkState::Recovery;
     Serial.printf("%c%d %s %u %u %u %u\r\n",
                   marker, ch, connected ? peer : "-",
                   connected ? 1U : 0U,
@@ -3315,7 +3372,8 @@ void Tnc::printDigipeater() const {
 
 void Tnc::observeHeard(const ax25::Frame& frame, float rssi, float snr) {
   if (ax25::addressEquals(frame.source, local_)) return;
-  const uint32_t now = axlora::util::nowMs();
+  updateUptime();
+  const uint64_t now = uptimeTicks_;
   MheardEntry* slot = nullptr;
   for (MheardEntry& entry : mheard_) {
     if (entry.active && ax25::addressEquals(entry.source, frame.source)) { slot = &entry; break; }
@@ -3328,17 +3386,18 @@ void Tnc::observeHeard(const ax25::Frame& frame, float rssi, float snr) {
   if (slot == nullptr) {
     slot = &mheard_[0];
     for (MheardEntry& entry : mheard_) {
-      if (entry.lastHeardMs < slot->lastHeardMs) slot = &entry;
+      if (entry.lastHeardTicks < slot->lastHeardTicks) slot = &entry;
     }
+    *slot = MheardEntry{};
   }
   if (!slot->active) {
     *slot = MheardEntry{};
     slot->active       = true;
     slot->source       = frame.source;
-    slot->firstHeardMs = now;
+    slot->firstHeardTicks = now;
   }
   slot->destination       = frame.destination;
-  slot->lastHeardMs       = now;
+  slot->lastHeardTicks    = now;
   ++slot->frames;
   slot->lastRssi          = rssi;
   slot->lastSnr           = snr;
@@ -3350,16 +3409,17 @@ void Tnc::observeHeard(const ax25::Frame& frame, float rssi, float snr) {
 }
 
 void Tnc::printMheard() const {
-  Serial.println("callsign   dest       first    last     frames  rssi   snr  path");
+  Serial.println("callsign   dest       first ago        last ago         frames  rssi   snr  path");
+  updateUptime();
   for (const MheardEntry& entry : mheard_) {
     if (!entry.active) continue;
     char source[12]{}, destination[12]{};
-    char first[12]{}, last[12]{};
+    char first[24]{}, last[24]{};
     ax25::formatAddress(entry.source,      source,      sizeof(source));
     ax25::formatAddress(entry.destination, destination, sizeof(destination));
-    formatUptime(entry.firstHeardMs, first, sizeof(first));
-    formatUptime(entry.lastHeardMs,  last,  sizeof(last));
-    Serial.printf("%-10s %-10s %s %s %6lu %6.1f %5.1f  %s/%u\n",
+    formatHeardAge(uptimeTicks_ - entry.firstHeardTicks, first, sizeof(first));
+    formatHeardAge(uptimeTicks_ - entry.lastHeardTicks, last, sizeof(last));
+    Serial.printf("%-10s %-10s %-16s %-16s %6lu %6.1f %5.1f  %s/%u\n",
                   source, destination, first, last,
                   static_cast<unsigned long>(entry.frames),
                   static_cast<double>(entry.lastRssi),
@@ -3597,12 +3657,13 @@ void Tnc::fillDisplayInfo(display::DisplayInfo& out) const {
 
   // ---- page 4: mheard — top MHEARD_COUNT stations by most recent ----
   {
-    const uint32_t now = axlora::util::nowMs();
-    struct { uint32_t t; int idx; } sorted[20]{};
+    updateUptime();
+    const uint64_t now = uptimeTicks_;
+    struct { uint64_t t; int idx; } sorted[20]{};
     uint8_t total = 0;
     for (int i = 0; i < 20; ++i) {
       if (mheard_[i].active) {
-        sorted[total].t   = mheard_[i].lastHeardMs;
+        sorted[total].t   = mheard_[i].lastHeardTicks;
         sorted[total].idx = i;
         ++total;
       }
@@ -3627,7 +3688,11 @@ void Tnc::fillDisplayInfo(display::DisplayInfo& out) const {
       ax25::formatAddress(m.source, out.mheard[i].call, sizeof(out.mheard[i].call));
       out.mheard[i].rssi  = m.lastRssi;
       out.mheard[i].snr   = m.lastSnr;
-      out.mheard[i].agoMs = now - m.lastHeardMs;
+      const uint64_t elapsedTicks = now - m.lastHeardTicks;
+      const uint64_t maxMs = UINT32_MAX;
+      out.mheard[i].agoMs = elapsedTicks >= (maxMs * UPTIME_TICKS_PER_SECOND) / 1000
+          ? UINT32_MAX
+          : static_cast<uint32_t>((elapsedTicks * 1000) / UPTIME_TICKS_PER_SECOND);
     }
   }
 

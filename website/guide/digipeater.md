@@ -63,6 +63,7 @@ The commands below are case-insensitive:
 | Command | Response |
 |---|---|
 | `//MH` or `//MHEARD` | List heard stations. The table is cleared on reboot. |
+| `//CS` or `//CSTATUS` | List connected stations and their channel numbers. |
 | `//I` | Show battery status, successful radio TX/RX packet counts and uptime. |
 | `//Q` | Disconnect. |
 
