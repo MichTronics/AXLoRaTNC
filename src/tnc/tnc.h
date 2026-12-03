@@ -138,8 +138,8 @@ class Tnc {
     bool          active            = false;
     ax25::Address source{};
     ax25::Address destination{};
-    uint32_t      firstHeardMs      = 0;
-    uint32_t      lastHeardMs       = 0;
+    uint64_t      firstHeardTicks   = 0;
+    uint64_t      lastHeardTicks    = 0;
     uint32_t      frames            = 0;
     float         lastRssi          = 0.0f;
     float         lastSnr           = 0.0f;
@@ -319,9 +319,9 @@ class Tnc {
   void handleBbsComposeLine(uint8_t chIdx, const char* line);
   void sendNodeText(uint8_t chIdx, const char* text);
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
-  void updateRelayUptime();
   void serviceRelayResponses(uint8_t chIdx);
 #endif
+  void updateUptime() const;
   // Splits data into PACLEN-sized I-frames before queuing
   bool sendConnectedChunked(uint8_t chIdx, const uint8_t* data, size_t len);
 
@@ -374,9 +374,9 @@ class Tnc {
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   char                manager_[64] = "not configured";
   bool                settingsReady_ = false;
-  uint64_t            relayUptimeTicks_ = 0;
-  uint32_t            relayLastUptimeTicks_ = 0;
 #endif
+  mutable uint64_t    uptimeTicks_ = 0;
+  mutable uint32_t    lastUptimeTicks_ = 0;
   radio::RadioConfig  radioConfig_{};
   bool                dutyCycleEnabled_  = true;
   uint32_t            dutyCyclePpm_      = variant::DUTY_CYCLE_PPM;

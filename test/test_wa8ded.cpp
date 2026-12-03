@@ -42,14 +42,17 @@ struct TncTestAccess {
     bytes.assign(tx.data, tx.data + tx.len);
     return true;
   }
-#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   static void console(Tnc& modem, char* text) { modem.handleConsoleLine(text); }
+  static void heard(Tnc& modem, const ax25::Frame& frame) { modem.observeHeard(frame, -90, 8); }
+  static void updateUptime(Tnc& modem) { modem.updateUptime(); }
+#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  static void nodeLine(Tnc& modem, const char* text) { modem.handleNodeLine(0, text); }
+#endif
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   static void relayResponses(Tnc& modem, uint8_t channel) { modem.serviceRelayResponses(channel); }
-  static void updateRelayUptime(Tnc& modem) { modem.updateRelayUptime(); }
   static void input(Tnc& modem, uint8_t channel, const char* text) {
     modem.processNodeInput(channel, reinterpret_cast<const uint8_t*>(text), strlen(text));
   }
-  static void heard(Tnc& modem, const ax25::Frame& frame) { modem.observeHeard(frame, -90, 8); }
   static bool repeat(Tnc& modem, const ax25::Frame& frame) { return modem.maybeDigipeat(frame); }
   static bool popRaw(Tnc& modem, ax25::Frame& frame, bool priority = false) {
     Tnc::PendingRawTx tx{};
@@ -508,7 +511,120 @@ void testOversizedRadioFrames() {
   assert(!tnc::TncTestAccess::popRawBytes(sender, sent));
 }
 
+void testMheardAges() {
+  testMillis = 0;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  ax25::Frame frame{};
+  ax25::parseAddress("N1PEER", frame.source);
+  ax25::parseAddress("CQ", frame.destination);
+  tnc::TncTestAccess::heard(station, frame);
+  const auto output = [&]() {
+    char command[] = "mheard";
+    Serial.output.clear();
+    tnc::TncTestAccess::console(station, command);
+    return std::string(Serial.output.begin(), Serial.output.end());
+  };
+  const auto check = [&](uint32_t time, const char* expected) {
+    testMillis = time;
+    const std::string text = output();
+    assert(text.find("first ago") != std::string::npos);
+    assert(text.find(expected) != std::string::npos);
+  };
+  check(59999, "<1 min ago");
+  check(60000, "1 min ago");
+  check(3599999, "59 min ago");
+  check(3600000, "1 hour ago");
+  check(86399999, "23 hours ago");
+  check(86400000, "1 day ago");
+  check(172800000, "2 days ago");
+  tnc::TncTestAccess::heard(station, frame);
+  testMillis += 60000;
+  const std::string updated = output();
+  assert(updated.find("2 days ago") != std::string::npos);
+  assert(updated.find("1 min ago") != std::string::npos);
+
+#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  ax25::Frame connect = frame;
+  ax25::parseAddress("N1LOC", connect.destination);
+  connect.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(connect, packet.data, sizeof(packet.data), packet.len, true));
+  radio::testRadio.packets.push_back(packet);
+  tnc::TncTestAccess::receive(station);
+  tnc::TncTestAccess::nodeLine(station, "MHEARD");
+  std::string response;
+  std::vector<uint8_t> bytes;
+  while (tnc::TncTestAccess::popRawBytes(station, bytes)) {
+    ax25::Frame sent{};
+    assert(ax25::decodeFrame(bytes.data(), bytes.size(), sent, true));
+    if (ax25::kind(sent.control) == ax25::FrameKind::I)
+      response.append(reinterpret_cast<const char*>(sent.info), sent.infoLen);
+  }
+  assert(response.find("first ago") != std::string::npos);
+  assert(response.find("2 days ago") != std::string::npos);
+  assert(response.find("<1 min ago") != std::string::npos);
+#endif
+
+  testMillis = 0xFFFFFF00;
+  tnc::TncTestAccess::updateUptime(station);
+  testMillis = 3600000UL - 256;
+  const std::string wrapped = output();
+  assert(wrapped.find("49 days ago") != std::string::npos);
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  assert(wrapped.find("47 days ago") != std::string::npos);
+#endif
+  testMillis = 0xFFFFFF00;
+  tnc::TncTestAccess::updateUptime(station);
+  testMillis = 86400000UL - 256;
+  assert(output().find("100 days ago") != std::string::npos);
+
+  display::DisplayInfo info{};
+  station.fillDisplayInfo(info);
+  assert(info.mheard[0].active);
+  assert(strcmp(info.mheard[0].call, "N1PEER") == 0);
+
+  for (unsigned i = 0; i < 20; ++i) {
+    char call[8]{};
+    snprintf(call, sizeof(call), "N%uABC", i);
+    assert(ax25::parseAddress(call, frame.source));
+    tnc::TncTestAccess::heard(station, frame);
+    ++testMillis;
+  }
+  const std::string full = output();
+  assert(full.find("N1PEER") == std::string::npos);
+  assert(full.find("N19ABC") != std::string::npos);
+}
+
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+void testSolarMheardAge() {
+  testMillis = 0;
+  Preferences::values.clear();
+  static tnc::Tnc relay;
+  relay.begin("N1DIG");
+  ax25::Frame incoming{};
+  ax25::parseAddress("N1PEER", incoming.source);
+  ax25::parseAddress("N1DIG", incoming.destination);
+  incoming.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(incoming, packet.data, sizeof(packet.data), packet.len, true));
+  radio::testRadio.packets.push_back(packet);
+  tnc::TncTestAccess::receive(relay);
+  tnc::TncTestAccess::status(relay);
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  ax25::Frame sent{};
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  testMillis = 61UL * 60000;
+  tnc::TncTestAccess::input(relay, 0, "//mh\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  const std::string row(reinterpret_cast<const char*>(sent.info), sent.infoLen);
+  assert(row.find("1 hour ago") != std::string::npos);
+  assert(row.find("1 hour ago", row.find("1 hour ago") + 1) != std::string::npos);
+}
+
 void testSolarRelay() {
   testMillis = 0;
   Preferences::values.clear();
@@ -566,9 +682,11 @@ void testSolarRelay() {
   tnc::TncTestAccess::input(relay, 0, "ignored\r//mHeArD\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
-  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("callsign") == 0);
+  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("first ago") != std::string::npos);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
-  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("N1PEER") == 0);
+  const std::string heardRow(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(heardRow.find("N1PEER") == 0);
+  assert(heardRow.find("<1 min ago") != std::string::npos);
   assert(!tnc::TncTestAccess::mheardPending(relay, 0));
   for (unsigned i = 0; i < 20; ++i) {
     char call[8]{};
@@ -634,7 +752,7 @@ void testSolarRelay() {
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
   testMillis = 0xFFFFFF00;
-  tnc::TncTestAccess::updateRelayUptime(relay);
+  tnc::TncTestAccess::updateUptime(relay);
   testMillis = 3600000UL - 256;
   tnc::TncTestAccess::input(relay, 0, "//I\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
@@ -674,7 +792,9 @@ int main() {
   testIncomingConnectText();
   testReceiveBackpressure();
   testOversizedRadioFrames();
+  testMheardAges();
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  testSolarMheardAge();
   testSolarRelay();
 #endif
   std::cout << "WA8DED command, monitor, polling and receive-backpressure tests passed\n";

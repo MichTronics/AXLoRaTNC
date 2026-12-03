@@ -172,11 +172,12 @@ Arguments: `lat lon [symbol-table+code] [comment]`. Default symbol is `/>` (car)
 ### Mheard
 
 ```text
-mheard          → list stations heard with uptime timestamps, RSSI, SNR
+mheard          → list stations heard with elapsed times, RSSI, SNR
 mheard clear    → reset the table
 ```
 
-The table stores first-heard and last-heard times formatted as `HH:MM:SS` uptime since boot, plus RSSI, SNR, frame count, and whether the station was heard via a digipeater.
+The table shows time since first and last heard in minutes, hours, or days,
+plus RSSI, SNR, frame count, and whether the station was heard via a digipeater.
 
 ### Digipeater
 
@@ -428,7 +429,7 @@ RadioLib is isolated under `src/radio/`. The AX.25 stack under `src/ax25/` has n
 - UI beacon with configurable destination, path, interval, and text
 - APRS position beacon shortcut (`beacon aprs lat lon sym comment`)
 - APRS frame detection and decode on receive
-- Mheard table (20 entries) with uptime timestamps, RSSI, SNR, via flag
+- Mheard table (20 entries) with elapsed times, RSSI, SNR, via flag
 - NET/ROM NODES broadcast, route table (20 entries), route expiry
 - Connected node shell: INFO, NODES, ROUTES, MHEARD, BBS, BYE
 - NVS mailbox BBS: L, LT, R, S, K, X, B commands; timestamps
