@@ -1017,6 +1017,34 @@ void testRelay() {
          battery + "  TX: 8  RX: 19  Uptime: 49 days and 18 hours\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
+  ax25::Frame secondConnect{};
+  ax25::parseAddress("N2PEER", secondConnect.source);
+  ax25::parseAddress("N1DIG", secondConnect.destination);
+  secondConnect.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket secondPacket{};
+  assert(ax25::encodeFrame(secondConnect, secondPacket.data, sizeof(secondPacket.data),
+                           secondPacket.len, true));
+  radio::testRadio.packets.push_back(secondPacket);
+  tnc::TncTestAccess::receive(relay);
+  tnc::TncTestAccess::status(relay);
+  tnc::TncTestAccess::relayResponses(relay, 1);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+
+  tnc::TncTestAccess::input(relay, 0, "//cS\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+  std::string connectionStatus(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(connectionStatus.find("Active connections:\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 1: N1PEER\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 2: N2PEER\r") != std::string::npos);
+
+  tnc::TncTestAccess::input(relay, 0, "//CSTATUS\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+  connectionStatus.assign(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(connectionStatus.find("Channel 1: N1PEER\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 2: N2PEER\r") != std::string::npos);
+
   while (tnc::TncTestAccess::popRaw(relay, repeated, true)) {}
   tnc::TncTestAccess::input(relay, 0, "//I\r");
   tnc::TncTestAccess::relayResponses(relay, 0);

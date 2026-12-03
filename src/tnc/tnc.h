@@ -109,6 +109,7 @@ class Tnc {
   #if defined(AXLORA_RELAY)
     bool              relayGreetingPending = false;
     bool              relayInfoPending = false;
+    bool              relayCstatusPending = false;
     bool              relayDisconnectPending = false;
     bool              relayMheardPending = false;
     uint8_t           relayMheardIndex = 0;

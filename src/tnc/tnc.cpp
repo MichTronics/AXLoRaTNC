@@ -1722,6 +1722,7 @@ void Tnc::checkLinkStatusEvents() {
 #if defined(AXLORA_RELAY)
         cs.relayGreetingPending = false;
         cs.relayInfoPending = false;
+        cs.relayCstatusPending = false;
         cs.relayDisconnectPending = false;
         cs.relayMheardPending = false;
 #endif
@@ -1843,6 +1844,9 @@ void Tnc::processNodeInput(uint8_t chIdx, const uint8_t* data, size_t len) {
         cs.relayMheardIndex = 0;
       } else if (strcasecmp(cs.nodeLine, "//I") == 0) {
         cs.relayInfoPending = true;
+      } else if (strcasecmp(cs.nodeLine, "//CS") == 0 ||
+                 strcasecmp(cs.nodeLine, "//CSTATUS") == 0) {
+        cs.relayCstatusPending = true;
       } else if (strcasecmp(cs.nodeLine, "//Q") == 0) {
         cs.relayDisconnectPending = true;
         cs.nodeLinePos = 0;
@@ -1929,6 +1933,39 @@ void Tnc::serviceRelayResponses(uint8_t chIdx) {
              uptime);
     if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), strlen(text))) return;
     cs.relayInfoPending = false;
+  }
+  if (cs.relayCstatusPending) {
+    char text[CHANNEL_COUNT * 32 + 48]{};
+    constexpr char header[] = "Active connections:\r";
+    memcpy(text, header, sizeof(header));
+    size_t length = sizeof(header) - 1;
+    bool foundConnection = false;
+    for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) {
+      const ax25::LinkLayer& link = channels_[i].link;
+      if (link.state() != ax25::LinkState::Connected) continue;
+      char peer[12]{};
+      ax25::formatAddress(link.peer(), peer, sizeof(peer));
+      const size_t remaining = sizeof(text) - length;
+      const int written = snprintf(text + length, remaining, "Channel %u: %s\r",
+                                   static_cast<unsigned>(i + 1), peer);
+      if (written < 0 || static_cast<size_t>(written) >= remaining) {
+        LOG_ERR("relay connection status formatting failed");
+        return;
+      }
+      length += static_cast<size_t>(written);
+      foundConnection = true;
+    }
+    if (!foundConnection) {
+      const size_t remaining = sizeof(text) - length;
+      const int written = snprintf(text + length, remaining, "No active connections\r");
+      if (written < 0 || static_cast<size_t>(written) >= remaining) {
+        LOG_ERR("relay connection status formatting failed");
+        return;
+      }
+      length += static_cast<size_t>(written);
+    }
+    if (!sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), length)) return;
+    cs.relayCstatusPending = false;
   }
   if (!cs.relayMheardPending) return;
   if (cs.relayMheardIndex == 0) {
