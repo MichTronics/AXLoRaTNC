@@ -252,7 +252,7 @@ void Tnc::beginLink(uint8_t chIdx, const ax25::Address& local) {
   cfg.n2 = dedRetryLimit_;
   cfg.iPollLength = dedIPollFrameLength_;
   channels_[chIdx].link.begin(cfg, radioTxCallback, dataCallback, &channelCtx_[chIdx],
-                             dataReadyCallback);
+                             dataReadyCallback, true);
   channels_[chIdx].link.setMaxFrame(dedMaxFrame_);
   channels_[chIdx].initialRtt = dedFrack_;
   channels_[chIdx].retryLimit = dedRetryLimit_;
@@ -348,6 +348,8 @@ bool Tnc::transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx) {
       tx.len = len;
       tx.source = chIdx;
       tx.destination = channels_[chIdx].loopbackPeer;
+      tx.linkToken = channels_[chIdx].link.currentTxToken();
+      tx.linkEpoch = channels_[chIdx].link.currentTxEpoch();
       if (!loopbackTxQueue_.push(tx)) {
         LOG_WARN("loopback tx queue full");
         return false;
@@ -371,7 +373,10 @@ void Tnc::serviceLoopbackTx() {
     if (!loopbackTxQueue_.pop(tx)) break;
     if (channels_[tx.source].loopbackPeer != tx.destination ||
         channels_[tx.destination].loopbackPeer != tx.source) continue;
-    channels_[tx.source].link.notifyTxSent();
+    ax25::LinkLayer& source = channels_[tx.source].link;
+    if (!source.txTokenCurrent(tx.linkToken) || !source.txEpochCurrent(tx.linkEpoch) ||
+        (tx.linkEpoch && !source.txFrameCurrent(tx.data, tx.len))) continue;
+    source.notifyTxSent(tx.linkToken, tx.data, tx.len);
     channels_[tx.destination].link.receive(tx.data, tx.len);
   }
   if (!loopbackTxQueue_.empty()) return;
@@ -407,6 +412,10 @@ bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_
   }
   tx.notBeforeMs = axlora::util::nowMs() + delayMs;
   tx.chIdx = chIdx;
+  if (chIdx < CHANNEL_COUNT) {
+    tx.linkToken = channels_[chIdx].link.currentTxToken();
+    tx.linkEpoch = channels_[chIdx].link.currentTxEpoch();
+  }
   tx.id = rawTxNextId_++;
   tx.priority = rawFramePriority(tx.data, tx.len);
 
@@ -462,6 +471,13 @@ void Tnc::serviceRawTx(bool radioReady) {
     queue = &rawTxQueue_;
     if (!queue->peek(tx)) return;
   }
+  if (tx.chIdx < CHANNEL_COUNT &&
+      (!channels_[tx.chIdx].link.txTokenCurrent(tx.linkToken) ||
+       !channels_[tx.chIdx].link.txEpochCurrent(tx.linkEpoch) ||
+       (tx.linkEpoch && !channels_[tx.chIdx].link.txFrameCurrent(tx.data, tx.len)))) {
+    queue->pop(tx);
+    return;
+  }
   if (static_cast<int32_t>(now - tx.notBeforeMs) < 0) {
     nextRawTxAttemptMs_ = tx.notBeforeMs;
     return;
@@ -498,9 +514,8 @@ void Tnc::serviceRawTx(bool radioReady) {
       emitKissData(tx.data, tx.len - 2);
     }
 #endif
-    // Restart T1 from now — frame is on air. Corrects for CSMA + LoRa airtime delay.
     if (tx.chIdx < CHANNEL_COUNT) {
-      channels_[tx.chIdx].link.notifyTxSent();
+      channels_[tx.chIdx].link.notifyTxSent(tx.linkToken, tx.data, tx.len);
     }
     nextRawTxAttemptMs_ = axlora::util::nowMs();
     LINFBB_TRACE("LORA_TX_DONE id=%lu raw_tx=%lu", static_cast<unsigned long>(tx.id),
@@ -514,6 +529,8 @@ void Tnc::serviceRawTx(bool radioReady) {
   }
   LOG_WARN("radio tx failed: %s", radio::resultName(result));
   queue->pop(tx);
+  if (tx.chIdx < CHANNEL_COUNT)
+    channels_[tx.chIdx].link.notifyTxFailed(tx.linkToken, tx.data, tx.len);
   ++rawTxQueueDrops_;
 }
 
@@ -1697,18 +1714,16 @@ void Tnc::checkLinkStatusEvents() {
       cs.link.setMaxFrame(dedMaxFrame_);
     }
 
-    if (state == ax25::LinkState::Disconnected || state == ax25::LinkState::Recovery) {
+    if (state == ax25::LinkState::Disconnected) {
       channels_[i].nodeGreetingSent = false;
       channels_[i].shellMode        = ShellMode::Node;
       channels_[i].nodeLinePos      = 0;
       channels_[i].composeBodyPos   = 0;
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
-      if (state == ax25::LinkState::Disconnected) {
         cs.relayGreetingPending = false;
         cs.relayInfoPending = false;
         cs.relayDisconnectPending = false;
         cs.relayMheardPending = false;
-      }
 #endif
     }
 
@@ -1720,13 +1735,15 @@ void Tnc::checkLinkStatusEvents() {
         case ax25::LinkState::Connecting:
           Serial.printf("*** ch%u Connecting to %s\n", channel, peer); break;
         case ax25::LinkState::Connected:
-          Serial.printf("*** ch%u Connected to %s\n", channel, peer); break;
+          if (prevState != ax25::LinkState::Recovery)
+            Serial.printf("*** ch%u Connected to %s\n", channel, peer);
+          break;
         case ax25::LinkState::Disconnecting:
           Serial.printf("*** ch%u Disconnecting from %s\n", channel, peer); break;
         case ax25::LinkState::Disconnected:
           Serial.printf("*** ch%u Disconnected from %s\n", channel, peer); break;
         case ax25::LinkState::Recovery:
-          Serial.printf("*** ch%u Link failure with %s\n", channel, peer); break;
+          break;
         default: break;
       }
     }
@@ -2256,7 +2273,8 @@ void Tnc::handleDedTerminalLine(const char* line, bool command) {
     }
     const uint8_t chIdx = dedSelectedChannel_ - 1;
     bool ok = false;
-    if (channels_[chIdx].link.state() == ax25::LinkState::Connected) {
+    if (channels_[chIdx].link.state() == ax25::LinkState::Connected ||
+        channels_[chIdx].link.state() == ax25::LinkState::Recovery) {
       ok = sendConnectedChunked(chIdx, reinterpret_cast<const uint8_t*>(text), len);
     } else {
       ok = channels_[chIdx].link.sendUi(dedUnprotoDestination_,
@@ -2370,7 +2388,8 @@ void Tnc::printDedTerminalStatus(int channel) const {
     const uint8_t chIdx = static_cast<uint8_t>(ch - 1);
     char peer[12]{};
     ax25::formatAddress(channels_[chIdx].link.peer(), peer, sizeof(peer));
-    const bool connected = channels_[chIdx].link.state() == ax25::LinkState::Connected;
+    const bool connected = channels_[chIdx].link.state() == ax25::LinkState::Connected ||
+                           channels_[chIdx].link.state() == ax25::LinkState::Recovery;
     Serial.printf("%c%d %s %u %u %u %u\r\n",
                   marker, ch, connected ? peer : "-",
                   connected ? 1U : 0U,

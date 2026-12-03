@@ -162,6 +162,8 @@ class Tnc {
     size_t   len         = 0;
     uint32_t notBeforeMs = 0;
     uint8_t  chIdx       = 0xFF;  // 0xFF = not a link-layer frame
+    uint32_t linkToken   = 0;
+    uint32_t linkEpoch   = 0;
     uint32_t id          = 0;
     bool     priority    = false;
   };
@@ -171,6 +173,8 @@ class Tnc {
     size_t len = 0;
     uint8_t source = CHANNEL_COUNT;
     uint8_t destination = CHANNEL_COUNT;
+    uint32_t linkToken = 0;
+    uint32_t linkEpoch = 0;
   };
 
   static constexpr size_t RAW_TX_QUEUE_CAPACITY = 160;

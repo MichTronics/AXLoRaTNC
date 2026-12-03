@@ -60,7 +60,7 @@ class LinkLayer {
   using ReadyCallback = bool (*)(void* ctx);
 
   void begin(const L2Config& config, TxCallback tx, DataCallback data, void* ctx,
-             ReadyCallback ready = nullptr);
+             ReadyCallback ready = nullptr, bool asynchronousTx = false);
   void loop();
   bool sendUi(const Address& destination, const uint8_t* data, size_t len,
               const Address* path = nullptr, uint8_t pathCount = 0, bool poll = false,
@@ -77,7 +77,9 @@ class LinkLayer {
   bool connectedPeerBusy() const { return peerBusy_; }
   uint8_t hostState() const;
   uint8_t hostRetryCount() const {
-    return state_ == LinkState::Disconnected ? 0 : retryCount_ + (t1_.running() ? 1 : 0);
+    return state_ == LinkState::Disconnected ? 0 :
+        retryCount_ == UINT8_MAX ? UINT8_MAX :
+        retryCount_ + (t1_.running() || waitingTx_ ? 1 : 0);
   }
   uint16_t initialRtt() const { return static_cast<uint16_t>(config_.t1Ms / 10); }
   uint8_t retryLimit() const { return config_.n2; }
@@ -94,8 +96,13 @@ class LinkLayer {
   void setRetryLimit(uint8_t n2);
   void setIPollLength(uint16_t length) { config_.iPollLength = length; }
   void setMaxFrame(uint8_t maxFrame);
-  // Call after the frame actually goes on air so T1 counts from real transmission.
-  void notifyTxSent();
+  uint32_t currentTxToken() const { return currentTxToken_; }
+  uint32_t currentTxEpoch() const { return currentTxEpoch_; }
+  bool txTokenCurrent(uint32_t token) const { return token == 0 || token == waitingTx_; }
+  bool txEpochCurrent(uint32_t epoch) const { return epoch == 0 || epoch == txEpoch_; }
+  bool txFrameCurrent(const uint8_t* data, size_t len) const;
+  void notifyTxSent(uint32_t token, const uint8_t* data, size_t len);
+  void notifyTxFailed(uint32_t token, const uint8_t* data, size_t len);
   void receive(const uint8_t* data, size_t len);
   void printStats() const;
   void printStatus() const;
@@ -112,6 +119,7 @@ class LinkLayer {
   };
   struct WindowSlot {
     bool active = false;
+    bool sent = false;
     Frame frame{};
   };
   struct ReceiveSlot {
@@ -120,7 +128,9 @@ class LinkLayer {
   };
 
   void setState(LinkState state);
-  bool transmit(const Frame& frame, bool remember, bool useLinkPath = true);
+  bool transmit(const Frame& frame, bool remember, bool useLinkPath = true, bool timed = false);
+  void stopT1();
+  void completeTx(uint32_t token, const uint8_t* data, size_t len);
   bool sendNextQueued();
   bool sendIFrame(const uint8_t* data, size_t len);
   void fillWindow();
@@ -130,7 +140,7 @@ class LinkLayer {
   uint8_t outstandingCount() const;
   void retransmitWindow();
   void pollRetry();
-  bool retransmitOne(uint8_t nsValue);
+  bool retransmitOne(uint8_t nsValue, bool timed = false);
   void storeOutstanding(const Frame& frame);
   void clearReceiveBuffer();
   bool receiveBuffered(uint8_t nsValue, Frame& out);
@@ -185,6 +195,12 @@ class LinkLayer {
   Timer t2_;
   Timer t3_;
   Timer t4_;  // RNR busy-timeout
+  bool asynchronousTx_ = false;
+  uint32_t nextTxToken_ = 0;
+  uint32_t currentTxToken_ = 0;
+  uint32_t waitingTx_ = 0;
+  uint32_t txEpoch_ = 1;
+  uint32_t currentTxEpoch_ = 0;
   bool  t2PendingAck_ = false;
   uint8_t maxFrame_ = WINDOW_SIZE;
   axlora::util::RingBuffer<QueuedInfo, 13> txQueue_;
