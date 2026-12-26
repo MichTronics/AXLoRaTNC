@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 BQ Station G2 (SX1262) Relay",
-  "version": "dev-c654925",
+  "version": "dev-9d61d0f",
   "new_install_prompt_erase": true,
   "builds": [
     {
