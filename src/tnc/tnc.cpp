@@ -1222,7 +1222,7 @@ void Tnc::handleConsoleLine(char* line) {
       }
     } else if (strcmp(sub, "power") == 0 || strcmp(sub, "pwr") == 0) {
       char* val = strtok(nullptr, " ");
-#if defined(AXLORA_VARIANT_STATION_G2)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
       char* end = nullptr;
       const long power = val ? strtol(val, &end, 10) : 0;
       if (!val || end == val || *end != '\0' || power < -9 || power > variant::MAX_TX_POWER_DBM) {
@@ -3842,9 +3842,9 @@ void Tnc::loadSettings() {
     baudDed_  = readSerialBaud(prefs, "baud_ded");
     prefs.end();
   }
-#if defined(AXLORA_VARIANT_STATION_G2)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
   if (radioConfig_.powerDbm < -9 || radioConfig_.powerDbm > variant::MAX_TX_POWER_DBM) {
-    LOG_WARN("saved radio power outside Station G2 limits; using default");
+    LOG_WARN("saved radio power outside board limits; using default");
     radioConfig_.powerDbm = variant::DEFAULT_TX_POWER_DBM;
   }
 #endif

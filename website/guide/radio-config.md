@@ -23,6 +23,10 @@ radio reset           # restore variant defaults
 
 Changes are applied immediately and written to NVS.
 
+On the **Heltec V4 OLED**, `radio power` sets the SX1262 drive level before
+amplification. It defaults to 10 dBm. The 22 dBm example above sets the
+maximum drive, and the power at the antenna connector can be higher.
+
 ## Quick profiles
 
 ```text

@@ -19,6 +19,11 @@ VARIANTS = {
         "name": "Heltec WiFi LoRa 32 V3",
         "bootloader_offset": 0x0,
     },
+    "heltec_v4": {
+        "chip": "ESP32-S3",
+        "name": "Heltec WiFi LoRa 32 V4 OLED (S3R2, 868/915 MHz)",
+        "bootloader_offset": 0x0,
+    },
     "HTIT-WB32LAF": {
         "chip": "ESP32-S3",
         "name": "HTIT-WB32LAF",

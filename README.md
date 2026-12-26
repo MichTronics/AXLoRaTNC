@@ -16,6 +16,7 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 |---|---|---|---|---|
 | ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested |
 | Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ⚠ not tested |
+| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ⚠ not tested |
 | HTIT-WB32LAF | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested |
 | TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested |
 | LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
@@ -30,6 +31,17 @@ LoRa packet transmission or reception and wakes on the next radio activity.
 This is checked at the existing one-second display refresh interval. Serial/TCP
 polling alone does not keep it awake; radio and host communication continue
 normally while the screen is off.
+
+### Heltec WiFi LoRa 32 V4 OLED
+
+Use `pio run -e heltec_v4` for the TNC or `pio run -e heltec_v4_relay` for the standalone digipeater.
+Add `-t upload` to flash over USB. Both profiles target the [ESP32-S3R2 OLED board](https://s.heltec.cn/download/WiFi_LoRa_32_V4/datasheet/WiFi_LoRa_32_V4.2.0.pdf)
+with 16 MB flash, 2 MB quad PSRAM and the 868/915 MHz radio. The R8 and TFT versions require different firmware.
+
+The firmware selects the [V4.2 or V4.3 amplifier control pin](https://github.com/meshtastic/firmware/blob/develop/variants/esp32s3/heltec_v4/variant.h) at startup.
+The default frequency is 869.4625 MHz. As in [MeshCore's V4 profile](https://github.com/meshcore-dev/MeshCore/blob/main/variants/heltec_v4/platformio.ini),
+`radio power` sets the SX1262 drive level (default 10 dBm, maximum 22 dBm).
+The amplifier raises the output at the antenna connector. Check your frequency and power settings before transmitting.
 
 ### Station G2
 

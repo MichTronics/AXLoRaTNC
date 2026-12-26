@@ -277,10 +277,10 @@ void init() {
   // Power on OLED via Vext switch if the variant has one.
   if constexpr (variant::PIN_OLED_VEXT >= 0) {
     pinMode(variant::PIN_OLED_VEXT, OUTPUT);
-#if defined(AXLORA_VARIANT_HTIT_WB32LAF)
-    digitalWrite(variant::PIN_OLED_VEXT, LOW);   // HTIT-WB32LAF / V3.2
+#if defined(AXLORA_VARIANT_HTIT_WB32LAF) || defined(AXLORA_VARIANT_HELTEC_V4)
+    digitalWrite(variant::PIN_OLED_VEXT, LOW);
 #else
-  digitalWrite(variant::PIN_OLED_VEXT, HIGH);
+    digitalWrite(variant::PIN_OLED_VEXT, HIGH);
 #endif
     delay(50);
   }

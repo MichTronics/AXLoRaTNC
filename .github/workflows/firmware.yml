@@ -30,6 +30,7 @@ jobs:
         include:
           - env: devkitv1_e22
           - env: heltec_v3
+          - env: heltec_v4
           - env: HTIT-WB32LAF
           - env: tbeam
           - env: lilygo_t3_v161
@@ -37,6 +38,7 @@ jobs:
           - env: sensecap_solar
           - env: devkitv1_e22_relay
           - env: heltec_v3_relay
+          - env: heltec_v4_relay
           - env: HTIT-WB32LAF_relay
           - env: tbeam_relay
           - env: lilygo_t3_v161_relay

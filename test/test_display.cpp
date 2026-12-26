@@ -11,10 +11,11 @@ void setLogEnabled(bool) {}
 
 using axlora::display::DisplayInfo;
 
-void reset(uint32_t now) {
+uint32_t reset(uint32_t now) {
   testOled = TestOled{};
   testMillis = now;
   axlora::display::init();
+  return testMillis;  // Vext-powered displays need time to power up.
 }
 
 void update(uint32_t now, const DisplayInfo& info) {
@@ -23,12 +24,12 @@ void update(uint32_t now, const DisplayInfo& info) {
 }
 
 void testIdleAndRadioWake() {
-  reset(10000);
+  const uint32_t ready = reset(10000);
   DisplayInfo info{};
-  update(69999, info);
+  update(ready + 59999U, info);
   assert(testOled.powerCommands.empty());
   const unsigned rendered = testOled.buffersSent;
-  update(70000, info);
+  update(ready + 60000U, info);
   assert(testOled.powerCommands == std::vector<uint8_t>{1});
   assert(testOled.buffersSent == rendered);
 
@@ -72,8 +73,7 @@ void testActivityRefreshesTimeout() {
 }
 
 void testMillisWraparound() {
-  const uint32_t start = UINT32_MAX - 10000;
-  reset(start);
+  const uint32_t start = reset(UINT32_MAX - 10000);
   DisplayInfo info{};
   update(start + 59999U, info);
   assert(testOled.powerCommands.empty());

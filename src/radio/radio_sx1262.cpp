@@ -9,7 +9,7 @@
 #define IRAM_ATTR
 #endif
 
-#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HTIT_WB32LAF)
+#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HTIT_WB32LAF)
 
 namespace axlora::radio {
 namespace {
@@ -43,6 +43,9 @@ class Sx1262Driver final : public Driver {
     SPI.begin(variant::PIN_SPI_SCK, variant::PIN_SPI_MISO,
               variant::PIN_SPI_MOSI, variant::PIN_RADIO_CS);
 #endif
+#if defined(AXLORA_VARIANT_HELTEC_V4)
+    initFrontEnd();
+#endif
     const int16_t state = radio_.begin(variant::DEFAULT_FREQUENCY_MHZ,
                                        variant::DEFAULT_BANDWIDTH_KHZ,
                                        variant::DEFAULT_SPREADING_FACTOR,
@@ -55,7 +58,7 @@ class Sx1262Driver final : public Driver {
       LOG_ERR("SX1262 init failed: %d", state);
       return Result::HardwareError;
     }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4)
     int16_t configState = radio_.setCurrentLimit(variant::DEFAULT_CURRENT_LIMIT_MA);
     if (configState == RADIOLIB_ERR_NONE) {
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
@@ -89,7 +92,7 @@ class Sx1262Driver final : public Driver {
       radio_.setRfSwitchPins(radioLibPin(variant::PIN_RADIO_RXEN),
                              radioLibPin(variant::PIN_RADIO_TXEN));
     }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4)
     configState = radio_.setCRC(true);
     if (configState != RADIOLIB_ERR_NONE) {
       LOG_ERR("SX1262 CRC configuration failed: %d", configState);
@@ -99,7 +102,7 @@ class Sx1262Driver final : public Driver {
     radio_.setCRC(true);
 #endif
     radio_.setDio1Action(onDio1Interrupt);
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4)
     configState = radio_.startReceive();
     if (configState != RADIOLIB_ERR_NONE) {
       LOG_ERR("SX1262 receive start failed: %d", configState);
@@ -122,7 +125,13 @@ class Sx1262Driver final : public Driver {
       return Result::Busy;
     }
     setTxLed(true);
+#if defined(AXLORA_VARIANT_HELTEC_V4)
+    digitalWrite(femTxPin_, HIGH);
+#endif
     const int16_t state = radio_.transmit(const_cast<uint8_t*>(data), len);
+#if defined(AXLORA_VARIANT_HELTEC_V4)
+    digitalWrite(femTxPin_, LOW);  // Return to RX even on a transmit timeout.
+#endif
 #if defined(AXLORA_VARIANT_HELTEC_V3)
     txLedHolding_ = state == RADIOLIB_ERR_NONE;
     if (txLedHolding_) {
@@ -239,6 +248,25 @@ class Sx1262Driver final : public Driver {
   void  standby()   override { radio_.standby(); }
 
  private:
+#if defined(AXLORA_VARIANT_HELTEC_V4)
+  int femTxPin_ = -1;
+
+  void initFrontEnd() {
+    // Read the board strap before driving CSD. DIO2 handles the other RF switch input.
+    pinMode(variant::PIN_FEM_ENABLE, INPUT);
+    pinMode(variant::PIN_FEM_POWER, OUTPUT);
+    digitalWrite(variant::PIN_FEM_POWER, HIGH);
+    delay(5);
+    const bool kct = digitalRead(variant::PIN_FEM_ENABLE) == HIGH;
+    femTxPin_ = kct ? variant::PIN_KCT8103L_CTX : variant::PIN_GC1109_CPS;
+    pinMode(femTxPin_, OUTPUT);
+    digitalWrite(femTxPin_, LOW);
+    pinMode(variant::PIN_FEM_ENABLE, OUTPUT);
+    digitalWrite(variant::PIN_FEM_ENABLE, HIGH);
+    LOG_RADIO("Heltec V4 front end: %s", kct ? "KCT8103L" : "GC1109");
+  }
+#endif
+
   void updateRxLed() {
     if constexpr (variant::PIN_LED_RX >= 0) {
       if (rxLedOffMs_ != 0 &&
