@@ -321,7 +321,9 @@ USB serial accepts standard KISS framing (`0xC0` FEND). KISS data frames are tre
 
 KISS parameter frames (TxDelay, Persistence, SlotTime, FullDuplex) are accepted and drive the CSMA algorithm.
 
-Compatible with: F6FBB/LinFBB, BPQ/LinBPQ, `kissattach`, Dire Wolf, APRS clients.
+AXLoRaTNC works well with [GPNG](https://github.com/JaraLowell/GPNG) by JaraLowell in KISS mode.
+
+Other compatible software includes F6FBB/LinFBB, BPQ/LinBPQ, `kissattach`, Dire Wolf and APRS clients.
 
 For a working LinFBB/F6FBB setup, use KISS through Linux AX.25 and see [docs/FBB-KISS.md](docs/FBB-KISS.md). For LinBPQ/BPQ32, see [docs/BPQ.md](docs/BPQ.md). A complete BPQ example config is in [examples/bpq32-axloratnc.cfg](examples/bpq32-axloratnc.cfg).
 
