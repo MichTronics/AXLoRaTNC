@@ -40,12 +40,7 @@ static uint32_t uptimeTick() { return xTaskGetTickCount(); }
 static constexpr uint32_t UPTIME_TICKS_PER_SECOND = 1000;
 static uint32_t uptimeTick() { return millis(); }
 #endif
-
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V3)
 static constexpr int FREQUENCY_DECIMALS = 4;
-#else
-static constexpr int FREQUENCY_DECIMALS = 3;
-#endif
 
 static void formatHeardAge(uint64_t ticks, char* buf, size_t cap) {
   const uint64_t seconds = ticks / UPTIME_TICKS_PER_SECOND;
@@ -1015,19 +1010,27 @@ void Tnc::handleConsoleLine(char* line) {
   if (strcasecmp(cmd, "restart") == 0) return;
 
   if (strcmp(cmd, "help") == 0) {
-    Serial.println("Commands: help info callsign mode baud stats bbs");
+    Serial.println("Commands: help, info, callsign, stats, bbs");
+    Serial.println("          mode [console|kiss|ded]");
+    Serial.println("          baud, baud <kiss|ded> <rate>");
     Serial.println("          radio [freq|corr|sf|bw|cr|power|reset] [val]");
     Serial.println("          duty [on|off|percent]");
     Serial.println("          profile [fast|normal]");
-    Serial.println("          ax25 connect [ch] <CALL> disconnect [ch]");
-    Serial.println("          send [ch] <msg> sendui <DEST> <msg>");
+    Serial.println("          ax25 (show channel status)");
+    Serial.println("          connect [ch] <CALL-SSID>");
+    Serial.println("          disconnect [ch]");
+    Serial.println("          send [ch] <msg>");
+    Serial.println("          sendui <DEST> <msg>");
     Serial.println("          beacon [on|off|now|text|dest|interval|path]");
-    Serial.println("          mheard [clear] digi [on|off|mode ui|all] digialias [CALL|off]");
+    Serial.println("          mheard [clear]");
+    Serial.println("          digi [on|off|mode ui|all]");
+    Serial.println("          digialias [CALL|off]");
   #if defined(AXLORA_RELAY)
     Serial.println("          manager [name]");
 #endif
-    Serial.println("          node [on|off|alias|ident|interval|broadcast] nodes routes");
-    Serial.println("          KISS ON (enter KISS; KISS frame C0 FF C0 returns here)");
+    Serial.println("          node [on|off|alias|ident|interval|broadcast]");
+    Serial.println("          nodes, routes");
+    Serial.println("          KISS ON (enter KISS; binary C0 FF C0 returns to console)");
 #if defined(AXLORA_VARIANT_STATION_G2)
     Serial.println("          wifi [status|off|sta|ap|ssid <name>|password <value>|password clear]");
 #endif

@@ -29,9 +29,16 @@ frames. Match it to the Heltec's console speed:
 2. Close the serial monitor so that GPNG can open the same port.
 3. In GPNG Radio setup, select KISS, Serial, your Heltec's port, and 115200 baud.
 	Use KISS port 0 and the `AXLoRaTNC` open profile from the example.
-4. Click **Use this**. The Heltec OLED should switch to `KISS`. Test Connect
-	against a station with matching LoRa settings and look for `SABM` then `UA`
-	in the GPNG monitor.
+4. Click **Use this**. The Heltec OLED should switch to `KISS`. Use **Connect**
+	in GPNG with the remote station's callsign and SSID. The station must use
+	matching LoRa settings. Look for an outgoing `SABM` and an incoming `UA` in
+	the GPNG monitor; `SABM` alone is not a successful link.
+
+**AX.25 is the radio link protocol, not a fourth serial mode.** In `CONSOLE`,
+the Heltec runs AX.25: `connect <CALL-SSID>` starts a link and `ax25` is a
+separate command that shows active channels and their link states. In `KISS`,
+GPNG runs AX.25 and the Heltec transports the frames. Do not type `ax25` or
+`connect` into a serial monitor while in `KISS`.
 
 ::: tip Native USB reset
 The Station G2's ESP USB Serial/JTAG interface (`303A:1001`) uses DTR/RTS
