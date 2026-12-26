@@ -1,4 +1,4 @@
-#include "radio.h"
+#include "lora_driver.h"
 #include <Arduino.h>
 #include <RadioLib.h>
 #include <SPI.h>
@@ -10,18 +10,13 @@
 namespace axlora::radio {
 namespace {
 
-static volatile bool rxFlag_ = false;
-
-IRAM_ATTR static void onDio0Interrupt() {
-  rxFlag_ = true;
-}
-
 constexpr uint32_t radioLibPin(int pin) {
   return pin >= 0 ? static_cast<uint32_t>(pin) : RADIOLIB_NC;
 }
 
-class Sx1276Driver final : public Driver {
+class Sx1276Driver final : public LoRaDriver<SX1276> {
  public:
+  Sx1276Driver() : LoRaDriver(radioLibPin(variant::PIN_RADIO_DIO2)) {}
   Result init() override {
     if constexpr (variant::PIN_LED_TX >= 0) {
       pinMode(variant::PIN_LED_TX, OUTPUT);
@@ -47,42 +42,20 @@ class Sx1276Driver final : public Driver {
     }
     radio_.setCRC(true);
     radio_.invertIQ(false);
-    radio_.setDio0Action(onDio0Interrupt, RISING);
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
-  Result send(const uint8_t* data, size_t len) override {
-    updateRxLed();
-    if (data == nullptr || len == 0) {
-      return Result::Invalid;
-    }
-    if (len > MAX_LORA_PACKET_BYTES) {
-      return Result::TooLarge;
-    }
-    setTxLed(true);
-    const int16_t state = radio_.transmit(const_cast<uint8_t*>(data), len);
-    setTxLed(false);
-    rxFlag_ = false;
-    radio_.startReceive();
-    if (state == RADIOLIB_ERR_NONE) {
-      ++stats().txOk;
-      return Result::Ok;
-    }
-    ++stats().txFail;
-    return Result::HardwareError;
+  void setTransmitting(bool enabled) override {
+    setTxLed(enabled);
   }
 
   Result receive(RxPacket& packet) override {
     updateRxLed();
-    if (!rxFlag_) {
-      return Result::NoPacket;
-    }
-    rxFlag_ = false;
+    if (!packetReady()) return Result::NoPacket;
 
     packet.len = radio_.getPacketLength();
     if (packet.len == 0 || packet.len > sizeof(packet.data)) {
-      radio_.startReceive();
+      armReceive();
       return Result::NoPacket;
     }
     const int16_t state = radio_.readData(packet.data, packet.len);
@@ -92,17 +65,17 @@ class Sx1276Driver final : public Driver {
       packet.snr = radio_.getSNR();
       radio_.getFrequencyError(true);
       ++stats().rxOk;
-      radio_.startReceive();
+      armReceive();
       return Result::Ok;
     }
     if (state == RADIOLIB_ERR_RX_TIMEOUT || state == RADIOLIB_ERR_CRC_MISMATCH) {
       if (state == RADIOLIB_ERR_CRC_MISMATCH) {
         ++stats().rxFail;
       }
-      radio_.startReceive();
+      armReceive();
       return Result::NoPacket;
     }
-    radio_.startReceive();
+    armReceive();
     return Result::NoPacket;
   }
 
@@ -110,16 +83,14 @@ class Sx1276Driver final : public Driver {
     logicalFrequencyMHz_ = frequencyMHz;
     const int16_t s = radio_.setFrequency(correctedFrequencyMHz(frequencyMHz));
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   Result setFrequencyCorrection(float correctionMHz) override {
     frequencyCorrectionMHz_ = correctionMHz;
     const int16_t s = radio_.setFrequency(correctedFrequencyMHz(logicalFrequencyMHz_));
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   Result setPower(int8_t powerDbm) override {
@@ -128,29 +99,25 @@ class Sx1276Driver final : public Driver {
     }
     const int16_t s = radio_.setOutputPower(powerDbm);
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   Result setSpreadingFactor(uint8_t sf) override {
     const int16_t s = radio_.setSpreadingFactor(sf);
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   Result setBandwidth(float bandwidthKhz) override {
     const int16_t s = radio_.setBandwidth(bandwidthKhz);
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   Result setCodingRate(uint8_t cr) override {
     const int16_t s = radio_.setCodingRate(cr);
     if (s != RADIOLIB_ERR_NONE) return Result::HardwareError;
-    radio_.startReceive();
-    return Result::Ok;
+    return armReceive();
   }
 
   uint32_t airtimeUs(size_t len) override {
@@ -159,7 +126,6 @@ class Sx1276Driver final : public Driver {
 
   float getRSSI() override { return radio_.getRSSI(); }
   float getSNR() override { return radio_.getSNR(); }
-  void sleep() override { radio_.sleep(); }
   void standby() override { radio_.standby(); }
 
  private:
@@ -190,11 +156,6 @@ class Sx1276Driver final : public Driver {
     }
   }
 
-  Module module_{radioLibPin(variant::PIN_RADIO_CS),
-                 radioLibPin(variant::PIN_RADIO_DIO1),
-                 radioLibPin(variant::PIN_RADIO_RST),
-                 radioLibPin(variant::PIN_RADIO_DIO2)};
-  SX1276 radio_{&module_};
   float logicalFrequencyMHz_ = variant::DEFAULT_FREQUENCY_MHZ;
   float frequencyCorrectionMHz_ = variant::DEFAULT_FREQUENCY_CORRECTION_MHZ;
   uint32_t rxLedOffMs_ = 0;

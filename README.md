@@ -307,8 +307,9 @@ duty 0.1      → set 0.1% duty cycle
 profile fast  → fastest lab profile; disables duty guard
 ```
 
-Short packets can follow each other after a 50 ms gap, subject to channel
-access. The last 5% of the budget remains available for AX.25 control frames.
+Half-duplex operation includes a listening window of at least 250 ms after
+each transmission. The last 5% of the budget remains available for AX.25
+control frames.
 OLED page 7 shows hourly usage. Only the settings persist across a restart.
 Account for any transmissions before reboot when using the remaining time.
 See the [duty-cycle guide](website/guide/radio-config.md#duty-cycle-guard).
@@ -319,7 +320,17 @@ See the [duty-cycle guide](website/guide/radio-config.md#duty-cycle-guard).
 
 USB serial accepts standard KISS framing (`0xC0` FEND). KISS data frames are treated as complete AX.25 frames from the host; FCS is appended before LoRa transmit. Received AX.25 frames are FCS-checked and emitted as KISS data frames (without FCS), exactly as a normal KISS TNC.
 
-KISS parameter frames (TxDelay, Persistence, SlotTime, FullDuplex) are accepted and drive the CSMA algorithm.
+KISS parameter frames (TxDelay, Persistence, SlotTime, FullDuplex) control
+channel access. Both ends of a LoRa bridge handle turnaround in the modem.
+An iNET bridge can forward replies as soon as they arrive. With the initial
+half-duplex settings, the modem waits 200 ms after receiving a frame and
+listens for at least 250 ms after transmitting. The radio stays in receive
+mode while checking for channel activity. See [KISS timing and troubleshooting](website/guide/radio-config.md#kiss-timing-parameters).
+
+The ESP32 serial RX buffer is 4096 bytes. KISS input processing continues
+during transmission. If a target queue fills, the modem holds one decoded
+frame and pauses reading until that queue has space. A sustained stream
+beyond the radio throughput can still exhaust serial buffering.
 
 AXLoRaTNC works well with [GPNG](https://github.com/JaraLowell/GPNG) by JaraLowell in KISS mode.
 

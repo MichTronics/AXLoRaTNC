@@ -284,6 +284,8 @@ void Tnc::loop(bool radioReady) {
     dedRoundsCount_ = 0;
     dedRoundsStartMs_ = millis();
   }
+  pollRawTx(radioReady);
+  serviceHeldKiss();
   serviceSerial();
 #if defined(AXLORA_VARIANT_STATION_G2)
   bool allowTcpClient = serialMode_ == SerialMode::Console;
@@ -292,8 +294,7 @@ void Tnc::loop(bool radioReady) {
   }
   wifiKiss_.loop(allowTcpClient);
   for (uint8_t count = 0; count < 4 && wifiKiss_.active(); ++count) {
-    if (rawTxQueue_.free() <= KISS_SERIAL_TXQ_HEADROOM &&
-        rawTxPriorityQueue_.free() == 0) break;
+    if (kissHeld_) break;
     ax25::KissFrame frame{};
     if (!wifiKiss_.readFrame(frame)) break;
     handleKiss(frame, true);
@@ -305,7 +306,7 @@ void Tnc::loop(bool radioReady) {
       applyRadioConfig();
       radioConfigApplied_ = true;
     }
-    serviceRadio();
+    if (!transmitting_) serviceRadio();
   }
   for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) {
     channels_[i].link.loop();
@@ -330,13 +331,23 @@ void Tnc::loop(bool radioReady) {
 // Radio TX / RX
 // ---------------------------------------------------------------------------
 
-bool Tnc::isChannelBusy() const {
-  if (lastRxMs_ == 0 || kissParams_.fullDuplex != 0) return false;
-  const uint32_t windowMs = static_cast<uint32_t>(kissParams_.slotTime) * 10;
-  return !axlora::util::elapsed(axlora::util::nowMs(), lastRxMs_, windowMs < 100 ? 100 : windowMs);
+bool Tnc::turnaroundPending(uint32_t now) {
+  // A fast MQTT response may already be queued. Always give the peer time
+  // to switch to RX. In half duplex also honour the host's delay and slot.
+  const bool half = !kissParams_.fullDuplex;
+  const uint32_t slot = half ? kissParams_.slotTime * 10U : 0;
+  const uint32_t delay = half ? kissParams_.txDelay * 10U : 0;
+  const uint32_t guard = slot > delay ? slot : delay;
+  if (rxGuard_ && util::elapsed(now, lastRxMs_, guard > 100 ? guard : 100)) rxGuard_ = false;
+
+  // Leave room for the start of an ACK. The driver protects the remainder
+  // of a detected packet, including packets longer than this listen window.
+  const uint32_t listen = half ? (guard > 200 ? guard : 200) + 50 : radio::DutyWindow::GAP_MS;
+  if (txGuard_ && util::elapsed(now, lastTxMs_, listen)) txGuard_ = false;
+  return rxGuard_ || txGuard_;
 }
 
-bool Tnc::transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx) {
+bool Tnc::transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx, bool fromKiss) {
   if (chIdx < CHANNEL_COUNT && channels_[chIdx].loopbackPeer < CHANNEL_COUNT) {
     ax25::Frame frame{};
     if (data != nullptr && len <= MAX_PACKET_BYTES &&
@@ -364,7 +375,7 @@ bool Tnc::transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx) {
   const uint32_t delayMs = (kissParams_.fullDuplex == 0)
       ? static_cast<uint32_t>(kissParams_.txDelay) * 10
       : 0;
-  return enqueueRawTx(data, len, delayMs, chIdx);
+  return enqueueRawTx(data, len, delayMs, chIdx, fromKiss);
 }
 
 void Tnc::serviceLoopbackTx() {
@@ -392,7 +403,7 @@ void Tnc::serviceLoopbackTx() {
   }
 }
 
-bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_t chIdx) {
+bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_t chIdx, bool fromKiss) {
   if (data == nullptr || len == 0 || len > MAX_PACKET_BYTES + 2) {
     ++rawTxQueueDrops_;
     LOG_WARN("invalid radio tx length=%u", static_cast<unsigned>(len));
@@ -411,7 +422,8 @@ bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_
     memcpy(tx.data, data, len);
     tx.len = len;
   }
-  tx.notBeforeMs = axlora::util::nowMs() + delayMs;
+  tx.queuedMs = util::nowMs();
+  tx.notBeforeMs = tx.queuedMs + delayMs;
   tx.chIdx = chIdx;
   if (chIdx < CHANNEL_COUNT) {
     tx.linkToken = channels_[chIdx].link.currentTxToken();
@@ -420,8 +432,27 @@ bool Tnc::enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_
   tx.id = rawTxNextId_++;
   tx.priority = rawFramePriority(tx.data, tx.len);
 
+  if (fromKiss && !kissHeld_ && (tx.priority ? rawTxPriorityQueue_ : rawTxQueue_).full()) {
+    // The target queue is known only after decoding the KISS frame. Hold
+    // this frame and stop consuming more serial/TCP data until it fits.
+    heldKiss_ = tx;
+    kissHeld_ = true;
+    ++kissStalls_;
+    return true;
+  }
+  return queueRawTx(tx);
+}
+
+void Tnc::serviceHeldKiss() {
+  if (!kissHeld_) return;
+  if ((heldKiss_.priority ? rawTxPriorityQueue_ : rawTxQueue_).full()) return;
+  if (queueRawTx(heldKiss_)) kissHeld_ = false;
+}
+
+bool Tnc::queueRawTx(const PendingRawTx& tx) {
   RawTxQueue& queue = tx.priority ? rawTxPriorityQueue_ : rawTxQueue_;
   if (!queue.push(tx)) {
+    ++queueFullDrops_;
     ++rawTxQueueDrops_;
     LOG_WARN("radio tx %squeue full", tx.priority ? "priority " : "");
     LINFBB_TRACE("TXQ_DROP id=%lu len=%u prio=%u q=%u/%u pq=%u/%u",
@@ -472,10 +503,15 @@ uint32_t Tnc::dutyNowMs() const {
 }
 
 void Tnc::serviceRawTx(bool radioReady) {
-  if (!radioReady) return;
-  const uint32_t now = axlora::util::nowMs();
-  if (nextRawTxAttemptMs_ && static_cast<int32_t>(now - nextRawTxAttemptMs_) < 0) return;
-  nextRawTxAttemptMs_ = 0;
+  if (!radioReady || transmitting_) return;
+  const uint32_t now = util::nowMs();
+  if (rxRecoverySeen_ != radio::stats().rxRecoveries) {
+    rxRecoverySeen_ = radio::stats().rxRecoveries;
+    // Count only time actually spent listening after an RX restart failure.
+    lastTxMs_ = now;
+    txGuard_ = true;
+  }
+  if (turnaroundPending(now)) return;
 
   RawTxQueue* queue = rawTxPriorityQueue_.empty() ? &rawTxQueue_ : &rawTxPriorityQueue_;
   PendingRawTx* pending = queue->front();
@@ -498,16 +534,14 @@ void Tnc::serviceRawTx(bool radioReady) {
     return;
   }
   if (static_cast<int32_t>(now - tx.notBeforeMs) < 0) {
-    nextRawTxAttemptMs_ = tx.notBeforeMs;
     return;
   }
 
   if (kissParams_.fullDuplex == 0) {
     const uint32_t slotMs = static_cast<uint32_t>(kissParams_.slotTime) * 10;
-    if (isChannelBusy() ||
-        static_cast<uint8_t>(random(256)) > kissParams_.persistence) {
+    if (static_cast<uint8_t>(random(256)) > kissParams_.persistence) {
       ++rawTxDeferred_;
-      nextRawTxAttemptMs_ = now + (slotMs < 10 ? 10 : slotMs);
+      pending->notBeforeMs = now + (slotMs < 10 ? 10 : slotMs);
       return;
     }
   }
@@ -537,27 +571,56 @@ void Tnc::serviceRawTx(bool radioReady) {
     return;
   }
 
-  ++radioTxStarted_;
-  LINFBB_TRACE("LORA_TX_START id=%lu len=%u prio=%u q=%u/%u pq=%u/%u",
-               static_cast<unsigned long>(tx.id), static_cast<unsigned>(tx.len),
-               tx.priority ? 1U : 0U,
-               static_cast<unsigned>(rawTxQueue_.size()),
-               static_cast<unsigned>(rawTxQueue_.capacity()),
-               static_cast<unsigned>(rawTxPriorityQueue_.size()),
-               static_cast<unsigned>(rawTxPriorityQueue_.capacity()));
   const radio::Result result = radio::driver().send(tx.data, tx.len);
+  if (result == radio::Result::Busy) {
+    ++txBusy_;
+    ++rawTxDeferred_;
+    pending->notBeforeMs = now + 10;
+    return;
+  }
+  if (result == radio::Result::StartFailed && pending->startFailures < 3) {
+    pending->notBeforeMs = now + (50U << pending->startFailures++);
+    ++txRetries_;
+    return;
+  }
+
+  // Keep the frame separate from both queues while the radio owns it.
+  // A new priority frame or a cancelled link cannot change its identity.
+  queue->pop(activeTx_);
+  activeAirtimeUs_ = airtimeUs;
+  if (result == radio::Result::InProgress || result == radio::Result::Ok) {
+    ++radioTxStarted_;
+    const uint32_t waited = now - tx.queuedMs;
+    if (waited > txWaitMaxMs_) txWaitMaxMs_ = waited;
+    LINFBB_TRACE("LORA_TX_START id=%lu len=%u wait_ms=%lu",
+                 static_cast<unsigned long>(tx.id), static_cast<unsigned>(tx.len),
+                 static_cast<unsigned long>(waited));
+  }
+  transmitting_ = result == radio::Result::InProgress;
+  if (!transmitting_) finishRawTx(result);
+}
+
+void Tnc::pollRawTx(bool radioReady) {
+  if (!transmitting_) return;
+  const auto result = radioReady ? radio::driver().pollTx() : radio::Result::HardwareError;
+  if (result == radio::Result::InProgress) return;
+  transmitting_ = false;
+  finishRawTx(result);
+}
+
+void Tnc::finishRawTx(radio::Result result) {
+  const auto& tx = activeTx_;
+  const uint32_t airtimeUs = activeAirtimeUs_;
   if (result == radio::Result::Ok || result == radio::Result::HardwareError) {
-    // A TX timeout can occur after RF emission. Charge it conservatively.
+    // After launch, a timeout is ambiguous. Charge once and leave retries
+    // to AX.25 rather than duplicating a possibly successful transmission.
     dutyWindow_.record(dutyNowMs(), airtimeUs, result == radio::Result::Ok);
-    if (dutyCycleEnabled_) {
-      nextRawTxAttemptMs_ = util::nowMs() + radio::DutyWindow::GAP_MS;
-      if (!nextRawTxAttemptMs_) nextRawTxAttemptMs_ = 1;  // 0 means no pending delay.
-    }
+    lastTxMs_ = util::nowMs();
+    txGuard_ = true;
   }
   if (result == radio::Result::Ok) {
     LOG_RADIO("tx ok len=%u airtime=%lu us", static_cast<unsigned>(tx.len),
               static_cast<unsigned long>(airtimeUs));
-    queue->pop(tx);
     ++rawTx_;
     ++radioTxDone_;
     // Echo transmitted frames as KISS only on the console port. In WA8DED hostmode
@@ -575,13 +638,7 @@ void Tnc::serviceRawTx(bool radioReady) {
                  static_cast<unsigned long>(rawTx_));
     return;
   }
-  if (result == radio::Result::Busy) {
-    ++rawTxDeferred_;
-    nextRawTxAttemptMs_ = axlora::util::nowMs() + 50;
-    return;
-  }
   LOG_WARN("radio tx failed: %s", radio::resultName(result));
-  queue->pop(tx);
   if (tx.chIdx < CHANNEL_COUNT)
     channels_[tx.chIdx].link.notifyTxFailed(tx.linkToken, tx.data, tx.len);
   ++rawTxQueueDrops_;
@@ -662,6 +719,7 @@ void Tnc::serviceRadio() {
   radio::RxPacket rx{};
   if (radio::driver().receive(rx) != radio::Result::Ok) return;
   lastRxMs_ = axlora::util::nowMs();
+  rxGuard_ = true;
   lastRssi_ = rx.rssi;
   lastSnr_  = rx.snr;
   ++rawRx_;
@@ -845,9 +903,7 @@ void Tnc::serviceSerial() {
   }
 
   while (Serial.available() > 0 && bytesProcessed < SERIAL_BYTE_BUDGET) {
-    if (serialMode_ == SerialMode::Kiss &&
-        rawTxQueue_.free() <= KISS_SERIAL_TXQ_HEADROOM &&
-        rawTxPriorityQueue_.free() == 0) {
+    if (kissHeld_ && serialMode_ == SerialMode::Kiss) {
       break;
     }
     const uint8_t b = static_cast<uint8_t>(Serial.read());
@@ -959,28 +1015,23 @@ void Tnc::handleKiss(const ax25::KissFrame& frame, bool fromTcp) {
                    (parsed.control & 0x10) ? 1U : 0U,
                    static_cast<unsigned>(parsed.pid),
                    static_cast<unsigned>(parsed.infoLen));
-      // Drop I-frame retransmits already pending in the TX queue.
-      // LinFBB's T1 fires before LoRa round-trip completes; without dedup the
-      // queue accumulates N2 copies of the same NS, each costing one full LoRa
-      // airtime, so later I-frames arrive at the host only after duplicates
-      // drain — causing the beginning of multi-frame responses to be "lost".
+      // Only coalesce identical pending retransmissions. The sequence
+      // number alone wraps and does not identify a payload or reverse ACK.
       if (kind == ax25::FrameKind::I) {
-        const uint8_t txNs = ax25::ns(parsed.control);
-        for (size_t qi = 0; qi < rawTxQueue_.size(); ++qi) {
+        auto duplicate = [&](const PendingRawTx& tx) {
+          return tx.len == frame.len + 2 && memcmp(tx.data, frame.data, frame.len) == 0;
+        };
+        bool found = transmitting_ && duplicate(activeTx_);
+        for (size_t qi = 0; !found && qi < rawTxQueue_.size(); ++qi) {
           PendingRawTx queued{};
-          if (!rawTxQueue_.peek(qi, queued)) break;
-          ax25::Frame qf{};
-          if (!ax25::decodeFrame(queued.data, queued.len, qf, true)) continue;
-          if (ax25::kind(qf.control) != ax25::FrameKind::I) continue;
-          if (ax25::ns(qf.control) == txNs &&
-              ax25::addressEquals(qf.source, parsed.source) &&
-              ax25::addressEquals(qf.destination, parsed.destination)) {
-            ++kissIFrameDuplicates_;
-            LINFBB_TRACE("KISS_IDUP_DROP ns=%u src=%s dst=%s q=%u",
-                         static_cast<unsigned>(txNs), src, dst,
-                         static_cast<unsigned>(rawTxQueue_.size()));
-            return;
-          }
+          found = rawTxQueue_.peek(qi, queued) && duplicate(queued);
+        }
+        if (found) {
+          ++kissIFrameDuplicates_;
+          LINFBB_TRACE("KISS_IDUP_DROP ns=%u src=%s dst=%s q=%u",
+                       ax25::ns(parsed.control), src, dst,
+                       static_cast<unsigned>(rawTxQueue_.size()));
+          return;
         }
       }
     } else {
@@ -990,7 +1041,7 @@ void Tnc::handleKiss(const ax25::KissFrame& frame, bool fromTcp) {
     uint8_t withFcs[MAX_PACKET_BYTES + 2]{};
     size_t len = 0;
     if (ax25::appendFcs(frame.data, frame.len, withFcs, sizeof(withFcs), len)) {
-      if (!transmitRaw(withFcs, len)) {
+      if (!transmitRaw(withFcs, len, 0xFF, true)) {
         LOG_WARN("KISS frame could not be queued for radio");
       }
     } else {
@@ -1191,6 +1242,10 @@ void Tnc::handleConsoleLine(char* line) {
     }
 
   } else if (strcmp(cmd, "radio") == 0) {
+    if (transmitting_) {
+      Serial.println("Radio TX active, retry after completion");
+      return;
+    }
     char* sub = strtok(nullptr, " ");
     if (sub == nullptr) {
       Serial.printf("freq=%.*f corr=%+.1f kHz bw=%.1f sf=%u cr=4/%u pwr=%d RSSI=%.1f SNR=%.1f\n",
@@ -1661,6 +1716,11 @@ void Tnc::printStats() const {
                 static_cast<unsigned long>(rawTxDeferred_),
                 static_cast<unsigned long>(rawTxQueueDrops_),
                 kissParams_.txDelay, kissParams_.persistence, kissParams_.slotTime, kissParams_.fullDuplex);
+  Serial.printf("turnaround tx_active=%u rx_busy=%lu tx_wait_max_ms=%lu tx_retries=%lu tx_timeouts=%lu rx_restart_fail=%lu rx_recovered=%lu kiss_held=%u kiss_stalls=%lu queue_full_drops=%lu\n",
+                transmitting_, static_cast<unsigned long>(txBusy_), static_cast<unsigned long>(txWaitMaxMs_),
+                static_cast<unsigned long>(txRetries_), static_cast<unsigned long>(rs.txTimeouts),
+                static_cast<unsigned long>(rs.rxRestartFailures), static_cast<unsigned long>(rs.rxRecoveries),
+                kissHeld_, static_cast<unsigned long>(kissStalls_), static_cast<unsigned long>(queueFullDrops_));
   uint32_t ax25Retx = 0;
   uint32_t ax25T1Expired = 0;
   for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) {

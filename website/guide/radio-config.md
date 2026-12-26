@@ -64,8 +64,8 @@ counts against the budget because transmission may already have started.
 At 9.5% the budget is 342 seconds in the last hour. Data frames can use
 324.9 seconds before the final 17.1 seconds are reserved for supervisory
 and non-UI unnumbered frames such as RR and UA. All frames must fit the
-remaining budget. The guard leaves at least 50 ms between transmissions.
-Channel access, KISS settings and queue priority still apply.
+remaining budget. The modem also observes the listening windows below,
+even with duty-cycle accounting enforcement disabled.
 
 - `duty` reports estimated airtime, remaining time including the reserve,
   time available for data, successful packets in the window and the last
@@ -85,11 +85,52 @@ used in the preceding hour before resuming transmissions.
 
 ## KISS timing parameters
 
-KISS TxDelay, Persistence, SlotTime, and FullDuplex are set by the host over the KISS protocol and drive the p-persistent CSMA algorithm.
+The modem applies the same radio timing on the LoRa station and bridge.
+The bridge can publish to iNET immediately. A KISS host can override the
+saved settings when opening a connection. Check the effective values with
+`stats`. TxDelay and SlotTime use units of 10 ms.
 
-| Parameter | Default | Description |
-|---|---|---|
-| TxDelay | 30 (×10 ms = 300 ms) | Key-up delay before TX |
-| Persistence | 63 | Probability: (p+1)/256 |
-| SlotTime | 10 (×10 ms = 100 ms) | CSMA slot interval |
-| FullDuplex | 0 | 1 = skip CSMA listen |
+| Parameter | Initial value | `profile normal` |
+|---|---:|---:|
+| TxDelay | 0 | 30 |
+| Persistence | 255 | 63 |
+| SlotTime | 20 | 10 |
+| FullDuplex | 0 | 0 |
+
+In half duplex the modem observes all of the following deadlines, which
+can overlap.
+
+- A new frame waits at least TxDelay from entry into the queue.
+- After receiving a packet, wait for the longest of 100 ms, TxDelay and
+  SlotTime. This also applies to an immediate reply from an iNET server.
+- After completing TX, restart RX immediately. Listen for the longest of
+  200 ms, TxDelay and SlotTime, plus 50 ms. This applies to every queued
+  frame. For example, T=40 and W=20 give 400 ms after RX and 450 ms after TX.
+- Persistence gives a transmit probability of (P+1)/256 per clear-channel
+  attempt. A failed draw adds one slot, with a 10 ms minimum.
+- A detected LoRa reception postpones TX. The SX1262 checks preamble and
+  header IRQs, and the SX1276 reads its current modem status. Both stay in
+  receive mode during the check. Concurrent starts can still collide.
+
+FullDuplex=1 bypasses the host CSMA delays. The radio still observes a
+100 ms guard after RX, a 50 ms gap after TX and ongoing reception checks.
+Use half duplex for a single-radio bridge.
+
+### Checking a busy bridge
+
+Compare `stats` before and after a burst on both modems.
+
+| Counter | Meaning |
+|---|---|
+| `tx_active`, `tx_wait_max_ms` | TX in progress and longest queue wait before launch |
+| `rx_busy` | Attempts postponed by reception or receiver recovery |
+| `kiss_held`, `kiss_stalls` | A decoded KISS frame is waiting for space, and how often that happened |
+| `queue_full_drops` | Frames rejected because the target queue was full |
+| `tx_retries` | Safe pre-launch retries after 50, 100 and 200 ms |
+| `tx_timeouts` | TX completion could not be confirmed. Airtime is charged and AX.25 handles retransmission |
+| `rx_restart_fail`, `rx_recovered` | Failed RX starts and subsequent recoveries |
+
+After an RX restart failure, the modem blocks transmission and retries RX
+every 50 ms. Four consecutive failures trigger radio reinitialization after
+five seconds. A confirmed transmission remains successful even if RX needs
+recovery. Use `duty` to distinguish a budget wait from radio turnaround.

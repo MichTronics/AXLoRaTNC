@@ -4,6 +4,7 @@
 #include <iostream>
 #include "ax25/ax25_fcs.h"
 #include "tnc/tnc.h"
+#include "radio/lora_driver.h"
 #include "tnc/ded_protocol.h"
 #include "variant/sensecap_solar_power.h"
 
@@ -34,6 +35,11 @@ struct TncTestAccess {
   static void kiss(Tnc& modem, const ax25::KissFrame& frame) { modem.handleKiss(frame); }
   static void enableTransmit(Tnc& modem) { modem.dedTxEnabled_ = true; }
   static ax25::LinkLayer& link(Tnc& modem, uint8_t channel) { return modem.channels_[channel].link; }
+  static void kissMode(Tnc& m) { m.serialMode_ = SerialMode::Kiss; m.dedTxEnabled_ = true; }
+  static size_t depth(Tnc& m) { return m.rawTxQueue_.size(); }
+  static size_t capacity(Tnc& m) { return m.rawTxQueue_.capacity(); }
+  static bool held(Tnc& m) { return m.kissHeld_; }
+  static uint64_t airtime(Tnc& m) { return m.dutyWindow_.usage(m.dutyNowMs(), m.dutyCyclePpm_).usedUs; }
   static void rawService(Tnc& modem) { modem.serviceRawTx(true); }
   static void fullDuplex(Tnc& modem) { modem.kissParams_.fullDuplex = 1; }
   static bool raw(Tnc& modem, const uint8_t* data, size_t len) {
@@ -133,11 +139,14 @@ class TestRadio : public Driver {
   std::vector<ax25::Frame> transmitted;
   unsigned frequencyUpdates = 0;
   Result init() override { return Result::Ok; }
+  Result startResult = Result::Ok, pollResult = Result::Ok;
+  Result pollTx() override { return pollResult; }
   Result send(const uint8_t* data, size_t len) override {
+    if (startResult != Result::Ok && startResult != Result::InProgress) return startResult;
     ax25::Frame frame{};
     assert(ax25::decodeFrame(data, len, frame, true));
     transmitted.push_back(frame);
-    return Result::Ok;
+    return startResult;
   }
   Result receive(RxPacket& packet) override {
     if (packets.empty()) return Result::NoPacket;
@@ -777,6 +786,263 @@ void testOversizedRadioFrames() {
   assert(!tnc::TncTestAccess::popRawBytes(sender, sent));
 }
 
+template<class Chip>
+class TestLoRa : public radio::LoRaDriver<Chip> {
+ public:
+  using Result = radio::Result;
+  TestLoRa() : radio::LoRaDriver<Chip>(0) {}
+  Chip& chip() { return this->radio_; }
+  bool tx = false;
+  void setTransmitting(bool enabled) override { tx = enabled; }
+  Result init() override { return this->armReceive(); }
+  Result receive(radio::RxPacket&) override {
+    return this->packetReady() ? Result::Ok : Result::NoPacket;
+  }
+  Result setFrequency(float) override { return Result::Ok; }
+  Result setFrequencyCorrection(float) override { return Result::Ok; }
+  Result setPower(int8_t) override { return Result::Ok; }
+  Result setSpreadingFactor(uint8_t) override { return Result::Ok; }
+  Result setBandwidth(float) override { return Result::Ok; }
+  Result setCodingRate(uint8_t) override { return Result::Ok; }
+  uint32_t airtimeUs(size_t len) override { return chip().getTimeOnAir(len); }
+  float getRSSI() override { return 0; }
+  float getSNR() override { return 0; }
+  void standby() override {}
+};
+
+void testRadioModes() {
+  using radio::Result;
+  TestLoRa<SX1262> modem;
+  auto& chip = modem.chip();
+  testMillis = UINT32_MAX - 30;
+  assert(modem.init() == Result::Ok);
+  uint8_t packet[10]{};
+  auto send = [&] { return modem.send(packet, sizeof(packet)); };
+  chip.irq = RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED;
+  assert(send() == Result::Busy);
+  testMillis += 40;
+  assert(send() == Result::Busy);
+  chip.irq = RADIOLIB_SX126X_IRQ_HEADER_VALID;
+  assert(send() == Result::Busy);
+  testMillis += 400;
+  assert(send() == Result::Busy);
+  testMillis += 500; // a stale detection must expire
+  chip.stage = -1;
+  assert(send() == Result::StartFailed && !modem.tx);
+  chip.stage = 0;
+  assert(send() == Result::InProgress && modem.tx);
+  assert(modem.pollTx() == Result::InProgress);
+  testDio = true;
+  chip.irq = RADIOLIB_SX126X_IRQ_RX_DONE;
+  assert(modem.pollTx() == Result::InProgress); // wrong IRQ
+  chip.irq = RADIOLIB_SX126X_IRQ_TX_DONE;
+  chip.restart = -1;
+  assert(modem.pollTx() == Result::Ok && !modem.tx);
+  assert(send() == Result::Busy && chip.finishes == 1);
+  assert(radio::stats().rxRestartFailures == 1);
+  radio::RxPacket rx{};
+  chip.restart = 0;
+  testMillis += 50;
+  modem.receive(rx);
+  assert(radio::stats().rxRecoveries == 1 && chip.finishes == 1);
+  assert(send() == Result::InProgress);
+  testMillis += 300;
+  assert(modem.pollTx() == Result::HardwareError && !modem.tx);
+  assert(radio::stats().txTimeouts == 1);
+  chip.launch = -1;
+  chip.restart = -1;
+  assert(send() == Result::HardwareError && !modem.tx);
+  for (int i = 0; i < 3; ++i) {
+    testMillis += 50;
+    modem.receive(rx);
+  }
+  assert(modem.needsInit());
+  TestLoRa<SX1276> older;
+  assert(older.init() == Result::Ok);
+  older.chip().status = 2;
+  assert(older.send(packet, sizeof(packet)) == Result::Busy);
+  older.chip().status = 0;
+  assert(older.send(packet, sizeof(packet)) == Result::InProgress);
+  older.chip().irq = RADIOLIB_SX127X_CLEAR_IRQ_FLAG_TX_DONE;
+  testDio = true;
+  assert(older.pollTx() == Result::Ok && !older.tx);
+  testMillis = 0;
+  radio::stats() = {};
+}
+
+void testModemTurnaround() {
+  using Access = tnc::TncTestAccess;
+  using radio::Result;
+  testMillis = 0;
+  Preferences::values.clear();
+  Serial.input.clear();
+  Serial.output.clear();
+  static tnc::Tnc bridge;
+  bridge.begin("N1LOC");
+  Access::kissMode(bridge);
+  auto& fake = radio::testRadio;
+  fake.transmitted.clear();
+  auto run = [&](uint32_t t) { testMillis = t; bridge.loop(true); };
+  auto frame = [](int seq) {
+    ax25::Frame f{};
+    assert(ax25::parseAddress("N1SRC", f.source));
+    assert(ax25::parseAddress("N1DST", f.destination));
+    if (seq < 0) {
+      f.control = ax25::makeS(ax25::SFrameType::RR, 1, false);
+    } else {
+      f.control = ax25::makeI(seq, 0, false);
+      f.pid = ax25::PID_NO_LAYER3;
+      f.infoLen = 128;
+      memset(f.info, 'A' + seq, f.infoLen);
+    }
+    ax25::KissFrame kiss{};
+    assert(ax25::encodeFrame(f, kiss.data, sizeof(kiss.data), kiss.len, false));
+    return kiss;
+  };
+  auto input = [&](const ax25::KissFrame& kiss) {
+    uint8_t bytes[700]{};
+    size_t n = 0;
+    assert(ax25::encodeKiss(kiss, bytes, sizeof(bytes), n));
+    Serial.input.insert(Serial.input.end(), bytes, bytes + n);
+  };
+  auto rx = [&] {
+    radio::RxPacket packet{};
+    auto f = frame(-1);
+    assert(ax25::appendFcs(f.data, f.len, packet.data, sizeof(packet.data), packet.len));
+    fake.packets.push_back(packet);
+  };
+
+  // A fast reply in the very same loop must wait, even at millis()==0.
+  fake.startResult = Result::InProgress;
+  fake.pollResult = Result::InProgress;
+  input(frame(0));
+  rx();
+  run(0);
+  run(199);
+  assert(fake.transmitted.empty());
+  run(200);
+  assert(bridge.transmitting() && fake.transmitted.size() == 1);
+  assert(Access::airtime(bridge) == 0);
+
+  // Consume more than 512 bytes while TX is still on air.
+  for (int i = 1; i <= 4; ++i) input(frame(i));
+  assert(Serial.input.size() > 512);
+  run(205);
+  assert(Serial.input.empty() && Access::depth(bridge) == 4);
+  input(frame(0)); // exact duplicate in flight
+  auto changed = frame(1);
+  changed.data[changed.len - 1] ^= 1;
+  input(changed);  // same N(S), different data
+  input(frame(-1));
+  run(235);
+  assert(Access::depth(bridge) == 5 && fake.transmitted.size() == 1);
+  fake.pollResult = Result::Ok;
+  run(700);
+  assert(!bridge.transmitting() && Access::airtime(bridge) == fake.testAirtimeUs);
+  run(949);
+  assert(fake.transmitted.size() == 1);
+  fake.startResult = Result::Busy; // a preamble is being received
+  run(950);
+  fake.startResult = Result::Ok;
+  rx();
+  run(970);
+  run(1169);
+  assert(fake.transmitted.size() == 1);
+  run(1170);
+  assert(fake.transmitted.size() == 2);
+  assert(ax25::kind(fake.transmitted.back().control) == ax25::FrameKind::S);
+
+  // Already queued data must still respect the current host TXDELAY.
+  ax25::KissFrame delay{};
+  delay.command = ax25::KissCommand::TxDelay;
+  delay.len = 1;
+  delay.data[0] = 40;
+  input(delay);
+  run(1420);
+  run(1619);
+  assert(fake.transmitted.size() == 2);
+  fake.startResult = Result::StartFailed;
+  run(1620);
+  run(1669);
+  assert(Access::depth(bridge) == 5);
+  fake.startResult = Result::InProgress;
+  run(1670);
+  assert(bridge.transmitting() && ax25::ns(fake.transmitted.back().control) == 1);
+  fake.pollResult = Result::HardwareError;
+  run(2000);
+  assert(Access::airtime(bridge) == 3 * fake.testAirtimeUs);
+  assert(Access::depth(bridge) == 4 && !bridge.transmitting());
+  fake.startResult = fake.pollResult = Result::Ok;
+  run(2450);
+  assert(ax25::ns(fake.transmitted.back().control) == 2);
+
+  auto stats = [](tnc::Tnc& device) {
+    char cmd[] = "stats";
+    Serial.output.clear();
+    Access::console(device, cmd);
+    return std::string(Serial.output.begin(), Serial.output.end());
+  };
+  const auto report = stats(bridge);
+  assert(report.find("rx_busy=1 ") != std::string::npos);
+  assert(report.find("tx_retries=1 ") != std::string::npos);
+  assert(report.find("kiss_iframe_dupes=1 ") != std::string::npos);
+
+  // Saturate one queue only. Keep the decoded frame and resume in order.
+  static tnc::Tnc full;
+  full.begin("N1LOC");
+  Access::kissMode(full);
+  const size_t capacity = Access::capacity(full);
+  for (size_t i = 0; i < capacity; ++i) assert(full.sendUi("CQ", "filler"));
+  input(frame(6));
+  input(frame(7));
+  full.loop(false);
+  assert(Access::held(full) && !Serial.input.empty());
+  assert(stats(full).find("kiss_held=1 kiss_stalls=1 queue_full_drops=0") != std::string::npos);
+  ax25::Frame out{};
+  for (size_t i = 0; i < capacity; ++i) assert(Access::popRaw(full, out));
+  full.loop(false);
+  assert(!Access::held(full) && Serial.input.empty());
+  assert(Access::popRaw(full, out) && ax25::ns(out.control) == 6);
+  assert(Access::popRaw(full, out) && ax25::ns(out.control) == 7);
+
+  // A retriable pre-launch failure is bounded and consumes no airtime.
+  fake.startResult = Result::StartFailed;
+  input(frame(1));
+  for (auto t : {3000U, 3050U, 3150U, 3350U}) {
+    testMillis = t;
+    full.loop(true);
+  }
+  assert(Access::depth(full) == 0 && Access::airtime(full) == 0);
+  fake.startResult = Result::Ok;
+  assert(stats(full).find("tx_retries=3 ") != std::string::npos);
+
+  // Near clock wrap a fresh RX event must guard even a frame already
+  // waiting in the queue. Then an RX restart needs a full listen window.
+  testMillis = UINT32_MAX - 100;
+  input(frame(2));
+  rx();
+  full.loop(true);
+  const auto before = fake.transmitted.size();
+  testMillis += 199;
+  full.loop(true);
+  assert(fake.transmitted.size() == before);
+  testMillis += 1;
+  full.loop(true);
+  assert(fake.transmitted.size() == before + 1);
+  input(frame(3));
+  ++radio::stats().rxRecoveries;
+  testMillis += 250;
+  full.loop(true);
+  assert(fake.transmitted.size() == before + 1);
+  testMillis += 250;
+  full.loop(true);
+  assert(fake.transmitted.size() == before + 2);
+  fake.transmitted.clear();
+  radio::stats() = {};
+  testMillis = 0;
+  Serial.output.clear();
+}
+
 void testDutyQueue() {
   testMillis = 0;
   Preferences::values.clear();
@@ -1355,6 +1621,9 @@ void testRelay() {
 #endif
 
 int main(int argc, char** argv) {
+  testRadioModes();
+  testModemTurnaround();
+  std::cout << "Modem turnaround and KISS burst tests passed" << std::endl;
   testDutyQueue();
   std::cout << "Duty queue tests passed" << std::endl;
   if (argc == 2 && strcmp(argv[1], "--duty") == 0) {

@@ -28,7 +28,7 @@ static constexpr uint8_t CHANNEL_COUNT = 8;
 
 struct KissParams {
   uint8_t txDelay    = 0;     // 0 ms — LoRa has no RF warm-up requirement
-  uint8_t persistence = 255;  // transmit immediately (LoRa: no collision risk on single freq)
+  uint8_t persistence = 255;  // always attempt when clear
   uint8_t slotTime   = 20;    // 200 ms slot
   uint8_t fullDuplex = 0;
 };
@@ -76,6 +76,7 @@ class Tnc {
  public:
   void begin(const char* callsign);
   void loop(bool radioReady);
+  bool transmitting() const { return transmitting_; }
   bool quietSerialMode() const { return serialMode_ != SerialMode::Console; }
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   bool settingsReady() const { return settingsReady_; }
@@ -169,7 +170,9 @@ class Tnc {
   struct PendingRawTx {
     uint8_t  data[MAX_PACKET_BYTES]{};
     size_t   len         = 0;
+    uint32_t queuedMs = 0;
     uint32_t notBeforeMs = 0;
+    uint8_t startFailures = 0;
     uint8_t  chIdx       = 0xFF;  // 0xFF = not a link-layer frame
     uint32_t linkToken   = 0;
     uint32_t linkEpoch   = 0;
@@ -192,10 +195,14 @@ class Tnc {
   static constexpr size_t RAW_TX_QUEUE_FALLBACK_CAPACITY = 64;
   static constexpr size_t RAW_TX_PRIORITY_QUEUE_CAPACITY = 32;
   static constexpr size_t RAW_TX_PRIORITY_QUEUE_FALLBACK_CAPACITY = 16;
-  static constexpr size_t KISS_SERIAL_TXQ_HEADROOM = 4;
 
   class RawTxQueue {
    public:
+    RawTxQueue() = default;
+    RawTxQueue(const RawTxQueue&) = delete;
+    RawTxQueue& operator=(const RawTxQueue&) = delete;
+    ~RawTxQueue() { ::free(items_); }
+
     bool begin(size_t desiredCapacity, size_t fallbackCapacity) {
       if (items_ != nullptr) return true;
       capacity_ = desiredCapacity;
@@ -278,10 +285,14 @@ class Tnc {
   static bool dataReadyCallback(void* ctx);
 
   // Radio helpers
-  bool transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx = 0xFF);
-  bool enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_t chIdx = 0xFF);
+  bool transmitRaw(const uint8_t* data, size_t len, uint8_t chIdx = 0xFF, bool fromKiss = false);
+  bool enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_t chIdx = 0xFF, bool fromKiss = false);
   bool rawFramePriority(const uint8_t* data, size_t len) const;
   void serviceRawTx(bool radioReady);
+  void pollRawTx(bool radioReady);
+  void finishRawTx(radio::Result result);
+  bool queueRawTx(const PendingRawTx& tx);
+  void serviceHeldKiss();
   uint32_t dutyNowMs() const;
   void printDuty() const;
   void serviceLoopbackTx();
@@ -386,7 +397,7 @@ class Tnc {
   const char* serialModeName() const;
 
   // CSMA
-  bool isChannelBusy() const;
+  bool turnaroundPending(uint32_t now);
 
   // ---- Members ----
   ax25::Address       local_{};
@@ -505,7 +516,14 @@ class Tnc {
   uint32_t rawTxQueueDrops_ = 0;
   uint32_t rawTxNextId_     = 1;
   uint32_t rawTxHighWater_  = 0;
-  uint32_t nextRawTxAttemptMs_ = 0;
+  // Measure from completed RF events. Zero is a valid millis() value.
+  bool rxGuard_ = false, txGuard_ = false;
+  uint32_t lastTxMs_ = 0, rxRecoverySeen_ = 0;
+  bool transmitting_ = false, kissHeld_ = false;
+  PendingRawTx activeTx_{}, heldKiss_{};
+  uint32_t activeAirtimeUs_ = 0;
+  uint32_t txRetries_ = 0, txBusy_ = 0, txWaitMaxMs_ = 0;
+  uint32_t kissStalls_ = 0, queueFullDrops_ = 0;
   RawTxQueue rawTxQueue_;
   RawTxQueue rawTxPriorityQueue_;
   uint32_t kissInFrames_ = 0;

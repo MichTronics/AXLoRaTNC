@@ -9,6 +9,8 @@ Stats& stats() {
 
 const char* resultName(Result result) {
   switch (result) {
+    case Result::InProgress: return "IN_PROGRESS";
+    case Result::StartFailed: return "START_FAILED";
     case Result::Ok: return "OK";
     case Result::Busy: return "BUSY";
     case Result::NoPacket: return "NO_PACKET";

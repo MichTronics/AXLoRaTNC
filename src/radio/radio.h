@@ -10,6 +10,8 @@ enum class Result : int8_t {
   Ok          =  0,
   Busy        =  1,
   NoPacket    =  2,
+  InProgress  =  3,
+  StartFailed = -4,  // never went on air, safe to retry
   Invalid     = -1,
   HardwareError = -2,
   TooLarge    = -3,
@@ -23,6 +25,9 @@ struct RxPacket {
 };
 
 struct Stats {
+  uint32_t rxRestartFailures = 0;
+  uint32_t rxRecoveries = 0;
+  uint32_t txTimeouts = 0;
   uint32_t txOk      = 0;
   uint32_t txFail    = 0;
   uint32_t rxOk      = 0;
@@ -45,6 +50,9 @@ class Driver {
   virtual ~Driver() = default;
   virtual Result init() = 0;
   virtual Result send(const uint8_t* data, size_t len) = 0;
+  // InProgress transfers ownership to the driver until pollTx completes.
+  virtual Result pollTx() = 0;
+  virtual bool needsInit() const { return false; }
   virtual Result receive(RxPacket& packet) = 0;
   virtual Result setFrequency(float frequencyMHz) = 0;
   virtual Result setFrequencyCorrection(float correctionMHz) = 0;

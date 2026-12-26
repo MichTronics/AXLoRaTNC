@@ -46,11 +46,12 @@ void setup() {
   batteryProtectionVerified = axlora::variant::initializeBatteryProtection();
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
-  const size_t serialRxBufferSize = Serial.setRxBufferSize(512);
+  constexpr size_t serialRxCapacity = 4096;
+  const size_t serialRxBufferSize = Serial.setRxBufferSize(serialRxCapacity);
 #endif
   Serial.begin(axlora::variant::SERIAL_BAUD);
 #if defined(ARDUINO_ARCH_ESP32)
-  if (serialRxBufferSize != 512) {
+  if (serialRxBufferSize != serialRxCapacity) {
     LOG_ERR("serial RX buffer allocation failed: %u", static_cast<unsigned>(serialRxBufferSize));
   }
 #endif
@@ -112,11 +113,15 @@ void serviceLoop() {
   if (batteryProtectionVerified) {
     serviceRadioInit(false);
   }
+  if (radioReady && axlora::radio::driver().needsInit()) {
+    radioReady = false;
+    lastRadioInitMs = millis();
+  }
   tnc.loop(radioReady && batteryProtectionVerified);
 
   if constexpr (axlora::variant::HAS_OLED) {
     const uint32_t now = axlora::util::nowMs();
-    if (axlora::util::elapsed(now, lastDisplayMs, DISPLAY_UPDATE_MS)) {
+    if (!tnc.transmitting() && axlora::util::elapsed(now, lastDisplayMs, DISPLAY_UPDATE_MS)) {
       lastDisplayMs = now;
       axlora::display::DisplayInfo info{};
       tnc.fillDisplayInfo(info);
