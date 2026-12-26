@@ -109,6 +109,7 @@ class Tnc {
   #if defined(AXLORA_RELAY)
     bool              relayGreetingPending = false;
     bool              relayInfoPending = false;
+    bool              relayCstatusPending = false;
     bool              relayDisconnectPending = false;
     bool              relayMheardPending = false;
     uint8_t           relayMheardIndex = 0;
@@ -142,8 +143,8 @@ class Tnc {
     bool          active            = false;
     ax25::Address source{};
     ax25::Address destination{};
-    uint32_t      firstHeardMs      = 0;
-    uint32_t      lastHeardMs       = 0;
+    uint64_t      firstHeardTicks   = 0;
+    uint64_t      lastHeardTicks    = 0;
     uint32_t      frames            = 0;
     float         lastRssi          = 0.0f;
     float         lastSnr           = 0.0f;
@@ -166,6 +167,8 @@ class Tnc {
     size_t   len         = 0;
     uint32_t notBeforeMs = 0;
     uint8_t  chIdx       = 0xFF;  // 0xFF = not a link-layer frame
+    uint32_t linkToken   = 0;
+    uint32_t linkEpoch   = 0;
     uint32_t id          = 0;
     bool     priority    = false;
   };
@@ -175,6 +178,8 @@ class Tnc {
     size_t len = 0;
     uint8_t source = CHANNEL_COUNT;
     uint8_t destination = CHANNEL_COUNT;
+    uint32_t linkToken = 0;
+    uint32_t linkEpoch = 0;
   };
 
   static constexpr size_t RAW_TX_QUEUE_CAPACITY = 160;
@@ -323,9 +328,9 @@ class Tnc {
   void handleBbsComposeLine(uint8_t chIdx, const char* line);
   void sendNodeText(uint8_t chIdx, const char* text);
 #if defined(AXLORA_RELAY)
-  void updateRelayUptime();
   void serviceRelayResponses(uint8_t chIdx);
 #endif
+  void updateUptime() const;
   // Splits data into PACLEN-sized I-frames before queuing
   bool sendConnectedChunked(uint8_t chIdx, const uint8_t* data, size_t len);
 
@@ -380,9 +385,9 @@ class Tnc {
 #endif
 #if defined(AXLORA_RELAY)
   char                manager_[64] = "not configured";
-  uint64_t            relayUptimeTicks_ = 0;
-  uint32_t            relayLastUptimeTicks_ = 0;
 #endif
+  mutable uint64_t    uptimeTicks_ = 0;
+  mutable uint32_t    lastUptimeTicks_ = 0;
   radio::RadioConfig  radioConfig_{};
   bool                dutyCycleEnabled_  = true;
   uint32_t            dutyCyclePpm_      = variant::DUTY_CYCLE_PPM;

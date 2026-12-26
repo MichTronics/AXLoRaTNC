@@ -33,6 +33,9 @@ struct TncTestAccess {
   }
   static void kiss(Tnc& modem, const ax25::KissFrame& frame) { modem.handleKiss(frame); }
   static void enableTransmit(Tnc& modem) { modem.dedTxEnabled_ = true; }
+  static ax25::LinkLayer& link(Tnc& modem, uint8_t channel) { return modem.channels_[channel].link; }
+  static void rawService(Tnc& modem) { modem.serviceRawTx(true); }
+  static void fullDuplex(Tnc& modem) { modem.kissParams_.fullDuplex = 1; }
   static bool raw(Tnc& modem, const uint8_t* data, size_t len) {
     return modem.enqueueRawTx(data, len, 0);
   }
@@ -42,14 +45,17 @@ struct TncTestAccess {
     bytes.assign(tx.data, tx.data + tx.len);
     return true;
   }
-#if defined(AXLORA_RELAY)
   static void console(Tnc& modem, char* text) { modem.handleConsoleLine(text); }
+  static void heard(Tnc& modem, const ax25::Frame& frame) { modem.observeHeard(frame, -90, 8); }
+  static void updateUptime(Tnc& modem) { modem.updateUptime(); }
+#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  static void nodeLine(Tnc& modem, const char* text) { modem.handleNodeLine(0, text); }
+#endif
+#if defined(AXLORA_RELAY)
   static void relayResponses(Tnc& modem, uint8_t channel) { modem.serviceRelayResponses(channel); }
-  static void updateRelayUptime(Tnc& modem) { modem.updateRelayUptime(); }
   static void input(Tnc& modem, uint8_t channel, const char* text) {
     modem.processNodeInput(channel, reinterpret_cast<const uint8_t*>(text), strlen(text));
   }
-  static void heard(Tnc& modem, const ax25::Frame& frame) { modem.observeHeard(frame, -90, 8); }
   static bool repeat(Tnc& modem, const ax25::Frame& frame) { return modem.maybeDigipeat(frame); }
   static bool popRaw(Tnc& modem, ax25::Frame& frame, bool priority = false) {
     Tnc::PendingRawTx tx{};
@@ -124,9 +130,15 @@ namespace axlora::radio {
 class TestRadio : public Driver {
  public:
   std::deque<RxPacket> packets;
+  std::vector<ax25::Frame> transmitted;
   unsigned frequencyUpdates = 0;
   Result init() override { return Result::Ok; }
-  Result send(const uint8_t*, size_t) override { return Result::Ok; }
+  Result send(const uint8_t* data, size_t len) override {
+    ax25::Frame frame{};
+    assert(ax25::decodeFrame(data, len, frame, true));
+    transmitted.push_back(frame);
+    return Result::Ok;
+  }
   Result receive(RxPacket& packet) override {
     if (packets.empty()) return Result::NoPacket;
     packet = packets.front(); packets.pop_front(); return Result::Ok;
@@ -361,6 +373,238 @@ bool captureData(const uint8_t* data, size_t len, bool, void* context) {
 }
 bool receiverReady(void* context) { return static_cast<Receiver*>(context)->ready; }
 
+struct LinkFixture {
+  ax25::LinkLayer link;
+  ax25::L2Config config{};
+  ax25::Frame incoming{};
+  Receiver receiver;
+
+  LinkFixture() {
+    testMillis = 0;
+    assert(ax25::parseAddress("N1LOC", config.local));
+    assert(ax25::parseAddress("N1PEER", incoming.source));
+    incoming.destination = config.local;
+    config.t1Ms = 100;
+    config.t2Ms = 20;
+    config.t3Ms = 1000;
+    config.t4Ms = 500;
+    config.n2 = 9;
+    receiver.ready = true;
+    link.begin(config, captureTx, captureData, &receiver, receiverReady);
+  }
+  void deliver() {
+    uint8_t bytes[MAX_PACKET_BYTES]{};
+    size_t len = 0;
+    assert(ax25::encodeFrame(incoming, bytes, sizeof(bytes), len, true));
+    link.receive(bytes, len);
+  }
+  void receiveU(ax25::UFrameType type) {
+    incoming.command = type == ax25::UFrameType::SABM;
+    incoming.control = ax25::makeU(type, true);
+    incoming.infoLen = 0;
+    deliver();
+  }
+  void receiveS(ax25::SFrameType type, bool command, bool pf, uint8_t nr = 0) {
+    incoming.command = command;
+    incoming.control = ax25::makeS(type, nr, pf);
+    incoming.infoLen = 0;
+    deliver();
+  }
+  void advance(uint32_t ms) { testMillis += ms; link.loop(); }
+};
+
+void testLinkTimeouts() {
+  {
+    LinkFixture f;
+    assert(f.link.connectTo(f.incoming.source));
+    for (unsigned i = 0; i < 9; ++i) f.advance(f.config.t1Ms);
+    assert(f.receiver.sent.size() == 10);
+    assert(f.link.state() == ax25::LinkState::Connecting);
+    for (const auto& frame : f.receiver.sent)
+      assert(ax25::uType(frame.control) == ax25::UFrameType::SABM);
+    f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+    assert(f.receiver.sent.size() == 10);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    assert(f.link.disconnect());
+    for (unsigned i = 0; i < 9; ++i) f.advance(f.config.t1Ms);
+    assert(f.receiver.sent.size() == 11);
+    for (size_t i = 1; i < f.receiver.sent.size(); ++i)
+      assert(ax25::uType(f.receiver.sent[i].control) == ax25::UFrameType::DISC);
+    f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    for (unsigned i = 0; i < 4; ++i) {
+      f.advance(200);
+      f.receiveU(ax25::UFrameType::SABM);
+      assert(ax25::uType(f.receiver.sent.back().control) == ax25::UFrameType::UA);
+    }
+    f.advance(200);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    assert(f.receiver.sent.back().command);
+    assert(ax25::sType(f.receiver.sent.back().control) == ax25::SFrameType::RR);
+    assert((f.receiver.sent.back().control & 0x10) != 0);
+    for (unsigned i = 0; i < 9; ++i) {
+      f.receiveU(ax25::UFrameType::SABM);
+      assert(ax25::uType(f.receiver.sent.back().control) == ax25::UFrameType::UA);
+      f.advance(f.config.t1Ms);
+      assert(f.link.state() == ax25::LinkState::Recovery);
+    }
+    f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    f.advance(f.config.t3Ms);
+    f.receiveS(ax25::SFrameType::RR, true, true);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    assert(!f.receiver.sent.back().command);
+    assert((f.receiver.sent.back().control & 0x10) != 0);
+    f.advance(f.config.t1Ms);
+    f.receiveS(ax25::SFrameType::RR, false, true);
+    assert(f.link.state() == ax25::LinkState::Connected);
+    assert(f.link.retryCount() == 0);
+    const size_t count = f.receiver.sent.size();
+    f.advance(f.config.t1Ms);
+    assert(f.receiver.sent.size() == count);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    assert(f.link.sendConnected(reinterpret_cast<const uint8_t*>("hello"), 5));
+    f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    f.receiveS(ax25::SFrameType::RR, false, false, 1);
+    assert(f.link.outstandingFrameCount() == 0);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    f.advance(f.config.t1Ms);
+    assert(f.receiver.sent.back().command);
+    assert(ax25::kind(f.receiver.sent.back().control) == ax25::FrameKind::S);
+    for (unsigned i = 0; i < 9; ++i) f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    assert(f.link.sendConnected(reinterpret_cast<const uint8_t*>("hello"), 5));
+    f.advance(f.config.t1Ms);
+    f.receiveU(ax25::UFrameType::SABM);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    for (unsigned i = 0; i < 9; ++i) {
+      f.receiveU(ax25::UFrameType::SABM);
+      f.advance(f.config.t1Ms);
+    }
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    f.receiveS(ax25::SFrameType::RNR, false, false);
+    f.advance(f.config.t4Ms);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+    assert(f.receiver.sent.back().command && (f.receiver.sent.back().control & 0x10));
+    for (unsigned i = 0; i < 10; ++i) f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Disconnected);
+  }
+  {
+    LinkFixture f;
+    f.receiveU(ax25::UFrameType::SABM);
+    assert(f.link.sendConnected(reinterpret_cast<const uint8_t*>("hello"), 5));
+    f.receiveS(ax25::SFrameType::RNR, false, false);
+    f.advance(f.config.t1Ms);
+    f.receiveS(ax25::SFrameType::RNR, false, true);
+    assert(f.link.state() == ax25::LinkState::Connected);
+    f.receiveS(ax25::SFrameType::RR, false, false);
+    assert(ax25::kind(f.receiver.sent.back().control) == ax25::FrameKind::I);
+    f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Recovery);
+  }
+  {
+    LinkFixture f;
+    f.link.setRetryLimit(0);
+    assert(f.link.connectTo(f.incoming.source));
+    for (unsigned i = 0; i < 260; ++i) f.advance(f.config.t1Ms);
+    assert(f.link.state() == ax25::LinkState::Connecting);
+    assert(f.receiver.sent.size() == 261);
+  }
+}
+
+void testQueuedLinkTimeouts() {
+  testMillis = 0;
+  static tnc::Tnc sender;
+  sender.begin("N1LOC");
+  tnc::TncTestAccess::enableTransmit(sender);
+  tnc::TncTestAccess::fullDuplex(sender);
+  auto& link = tnc::TncTestAccess::link(sender, 0);
+  link.setTimers(100, 20, 1000, 500);
+  link.setRetryLimit(1);
+  radio::testRadio.transmitted.clear();
+  assert(sender.connect(0, "N1PEER"));
+  testMillis += 1000;
+  link.loop();
+  assert(link.state() == ax25::LinkState::Connecting);
+  assert(link.retryCount() == 0);
+  tnc::TncTestAccess::rawService(sender);
+  assert(radio::testRadio.transmitted.size() == 1);
+  assert(sender.sendUi("CQ", "other"));
+  testMillis += 90;
+  tnc::TncTestAccess::rawService(sender);
+  assert(radio::testRadio.transmitted.size() == 2);
+  testMillis += 10;
+  link.loop();
+  assert(link.retryCount() == 1);
+  testMillis += 1000;
+  link.loop();
+  assert(link.state() == ax25::LinkState::Connecting);
+  assert(link.retryCount() == 1);
+  tnc::TncTestAccess::rawService(sender);
+  assert(radio::testRadio.transmitted.size() == 3);
+  testMillis += 100;
+  link.loop();
+  assert(link.state() == ax25::LinkState::Disconnected);
+
+  assert(sender.connect(0, "N1PEER"));
+  assert(sender.disconnect(0));
+  tnc::TncTestAccess::rawService(sender);
+  assert(radio::testRadio.transmitted.size() == 3);
+
+  assert(sender.connect(0, "N1PEER"));
+  tnc::TncTestAccess::rawService(sender);
+  ax25::Frame response{};
+  assert(ax25::parseAddress("N1PEER", response.source));
+  response.destination = link.local();
+  response.command = false;
+  response.control = ax25::makeU(ax25::UFrameType::UA, true);
+  uint8_t bytes[MAX_PACKET_BYTES]{};
+  size_t len = 0;
+  auto deliver = [&] {
+    assert(ax25::encodeFrame(response, bytes, sizeof(bytes), len, true));
+    link.receive(bytes, len);
+  };
+  deliver();
+  assert(sender.sendConnected(0, "first"));
+  assert(sender.sendConnected(0, "second"));
+  tnc::TncTestAccess::rawService(sender);
+  response.control = ax25::makeS(ax25::SFrameType::RR, 1, false);
+  deliver();
+  testMillis += 1000;
+  link.loop();
+  assert(link.state() == ax25::LinkState::Connected);
+  tnc::TncTestAccess::rawService(sender);
+  testMillis += 100;
+  link.loop();
+  assert(link.state() == ax25::LinkState::Recovery);
+  tnc::TncTestAccess::terminalLine(sender, 1, "queued");
+  assert(link.connectedQueueSize() == 1);
+}
+
 void testReceiveBackpressure() {
   ax25::LinkLayer link;
   ax25::L2Config config{};
@@ -508,6 +752,121 @@ void testOversizedRadioFrames() {
   assert(!tnc::TncTestAccess::popRawBytes(sender, sent));
 }
 
+void testMheardAges() {
+  testMillis = 0;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  ax25::Frame frame{};
+  ax25::parseAddress("N1PEER", frame.source);
+  ax25::parseAddress("CQ", frame.destination);
+  tnc::TncTestAccess::heard(station, frame);
+  const auto output = [&]() {
+    char command[] = "mheard";
+    Serial.output.clear();
+    tnc::TncTestAccess::console(station, command);
+    return std::string(Serial.output.begin(), Serial.output.end());
+  };
+  const auto check = [&](uint32_t time, const char* expected) {
+    testMillis = time;
+    const std::string text = output();
+    assert(text.find("first ago") != std::string::npos);
+    assert(text.find(expected) != std::string::npos);
+  };
+  check(59999, "<1 min ago");
+  check(60000, "1 min ago");
+  check(3599999, "59 min ago");
+  check(3600000, "1 hour ago");
+  check(86399999, "23 hours ago");
+  check(86400000, "1 day ago");
+  check(172800000, "2 days ago");
+  tnc::TncTestAccess::heard(station, frame);
+  testMillis += 60000;
+  const std::string updated = output();
+  assert(updated.find("2 days ago") != std::string::npos);
+  assert(updated.find("1 min ago") != std::string::npos);
+
+#if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  ax25::Frame connect = frame;
+  ax25::parseAddress("N1LOC", connect.destination);
+  connect.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(connect, packet.data, sizeof(packet.data), packet.len, true));
+  radio::testRadio.packets.push_back(packet);
+  tnc::TncTestAccess::receive(station);
+  tnc::TncTestAccess::nodeLine(station, "MHEARD");
+  std::string response;
+  std::vector<uint8_t> bytes;
+  while (tnc::TncTestAccess::popRawBytes(station, bytes)) {
+    ax25::Frame sent{};
+    assert(ax25::decodeFrame(bytes.data(), bytes.size(), sent, true));
+    if (ax25::kind(sent.control) == ax25::FrameKind::I)
+      response.append(reinterpret_cast<const char*>(sent.info), sent.infoLen);
+  }
+  assert(response.find("first ago") != std::string::npos);
+  assert(response.find("2 days ago") != std::string::npos);
+  assert(response.find("<1 min ago") != std::string::npos);
+#endif
+
+  testMillis = 0xFFFFFF00;
+  tnc::TncTestAccess::updateUptime(station);
+  testMillis = 3600000UL - 256;
+  const std::string wrapped = output();
+  assert(wrapped.find("49 days ago") != std::string::npos);
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  assert(wrapped.find("47 days ago") != std::string::npos);
+#endif
+  testMillis = 0xFFFFFF00;
+  tnc::TncTestAccess::updateUptime(station);
+  testMillis = 86400000UL - 256;
+  assert(output().find("100 days ago") != std::string::npos);
+
+  display::DisplayInfo info{};
+  station.fillDisplayInfo(info);
+  assert(info.mheard[0].active);
+  assert(strcmp(info.mheard[0].call, "N1PEER") == 0);
+
+  for (unsigned i = 0; i < 20; ++i) {
+    char call[8]{};
+    snprintf(call, sizeof(call), "N%uABC", i);
+    assert(ax25::parseAddress(call, frame.source));
+    tnc::TncTestAccess::heard(station, frame);
+    ++testMillis;
+  }
+  const std::string full = output();
+  assert(full.find("N1PEER") == std::string::npos);
+  assert(full.find("N19ABC") != std::string::npos);
+}
+
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+void testSolarMheardAge() {
+  testMillis = 0;
+  Preferences::values.clear();
+  static tnc::Tnc relay;
+  relay.begin("N1DIG");
+  ax25::Frame incoming{};
+  ax25::parseAddress("N1PEER", incoming.source);
+  ax25::parseAddress("N1DIG", incoming.destination);
+  incoming.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(incoming, packet.data, sizeof(packet.data), packet.len, true));
+  radio::testRadio.packets.push_back(packet);
+  tnc::TncTestAccess::receive(relay);
+  tnc::TncTestAccess::status(relay);
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  ax25::Frame sent{};
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  testMillis = 61UL * 60000;
+  tnc::TncTestAccess::input(relay, 0, "//mh\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  assert(tnc::TncTestAccess::popRaw(relay, sent));
+  const std::string row(reinterpret_cast<const char*>(sent.info), sent.infoLen);
+  assert(row.find("1 hour ago") != std::string::npos);
+  assert(row.find("1 hour ago", row.find("1 hour ago") + 1) != std::string::npos);
+}
+#endif
+
 #if defined(AXLORA_RELAY)
 void testRelay() {
   testMillis = 0;
@@ -570,9 +929,11 @@ void testRelay() {
   tnc::TncTestAccess::input(relay, 0, "ignored\r//mHeArD\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
-  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("callsign") == 0);
+  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("first ago") != std::string::npos);
   assert(tnc::TncTestAccess::popRaw(relay, repeated));
-  assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen).find("N1PEER") == 0);
+  const std::string heardRow(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(heardRow.find("N1PEER") == 0);
+  assert(heardRow.find("<1 min ago") != std::string::npos);
   assert(!tnc::TncTestAccess::mheardPending(relay, 0));
   for (unsigned i = 0; i < 20; ++i) {
     char call[8]{};
@@ -647,7 +1008,7 @@ void testRelay() {
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
 
   testMillis = 0xFFFFFF00;
-  tnc::TncTestAccess::updateRelayUptime(relay);
+  tnc::TncTestAccess::updateUptime(relay);
   testMillis = 3600000UL - 256;
   tnc::TncTestAccess::input(relay, 0, "//I\r");
   tnc::TncTestAccess::relayResponses(relay, 0);
@@ -655,6 +1016,34 @@ void testRelay() {
   assert(std::string(reinterpret_cast<const char*>(repeated.info), repeated.infoLen) ==
          battery + "  TX: 8  RX: 19  Uptime: 49 days and 18 hours\r");
   tnc::TncTestAccess::acknowledge(relay, 0, acknowledged);
+
+  ax25::Frame secondConnect{};
+  ax25::parseAddress("N2PEER", secondConnect.source);
+  ax25::parseAddress("N1DIG", secondConnect.destination);
+  secondConnect.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket secondPacket{};
+  assert(ax25::encodeFrame(secondConnect, secondPacket.data, sizeof(secondPacket.data),
+                           secondPacket.len, true));
+  radio::testRadio.packets.push_back(secondPacket);
+  tnc::TncTestAccess::receive(relay);
+  tnc::TncTestAccess::status(relay);
+  tnc::TncTestAccess::relayResponses(relay, 1);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+
+  tnc::TncTestAccess::input(relay, 0, "//cS\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+  std::string connectionStatus(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(connectionStatus.find("Active connections:\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 1: N1PEER\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 2: N2PEER\r") != std::string::npos);
+
+  tnc::TncTestAccess::input(relay, 0, "//CSTATUS\r");
+  tnc::TncTestAccess::relayResponses(relay, 0);
+  assert(tnc::TncTestAccess::popRaw(relay, repeated));
+  connectionStatus.assign(reinterpret_cast<const char*>(repeated.info), repeated.infoLen);
+  assert(connectionStatus.find("Channel 1: N1PEER\r") != std::string::npos);
+  assert(connectionStatus.find("Channel 2: N2PEER\r") != std::string::npos);
 
   while (tnc::TncTestAccess::popRaw(relay, repeated, true)) {}
   tnc::TncTestAccess::input(relay, 0, "//I\r");
@@ -686,7 +1075,13 @@ int main() {
   testChannelsAndMaximumPayload();
   testIncomingConnectText();
   testReceiveBackpressure();
+  testLinkTimeouts();
+  testQueuedLinkTimeouts();
   testOversizedRadioFrames();
+  testMheardAges();
+#if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
+  testSolarMheardAge();
+#endif
 #if defined(AXLORA_RELAY)
   testRelay();
 #endif

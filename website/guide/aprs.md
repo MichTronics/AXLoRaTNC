@@ -40,8 +40,11 @@ for firmware, relay setup and connected-mode operation.
 ## Mheard
 
 ```text
-mheard          # list stations heard: uptime timestamp, RSSI, SNR, frame count, via flag
+mheard          # list stations heard: time ago, RSSI, SNR, frame count, via flag
 mheard clear    # reset the table
 ```
 
-The table stores up to 20 entries with first-heard and last-heard times, RSSI, SNR, frame count, and whether the station was heard via a digipeater.
+The table stores up to 20 entries with elapsed time since first and last heard,
+RSSI, SNR, frame count, and whether the station was heard via a digipeater.
+Times under a minute appear as `<1 min ago`; longer times are rounded down to
+whole minutes, hours, or days.
