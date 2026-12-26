@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 LilyGo T3 LoRa32 V1.6.1",
-  "version": "dev-e55c555",
+  "version": "dev-49064ad",
   "new_install_prompt_erase": true,
   "builds": [
     {

@@ -33,10 +33,10 @@
   ],
   "channels": {
     "dev": {
-      "version": "dev-e55c555",
+      "version": "dev-49064ad",
       "date": "2026-12-26",
       "manifest_path": "firmware/dev/{board}/manifest.json",
-      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/e55c5555cbcfac53a9ab0ed288cc86c05cdf0b40"
+      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/49064adc840f1a20a9ca5384dffa5a40c164f826"
     },
     "stable": {
       "version": "v0.2.0",
