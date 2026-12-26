@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 BQ Station G2 (SX1262)",
-  "version": "dev-fce04ef",
+  "version": "dev-827e006",
   "new_install_prompt_erase": true,
   "builds": [
     {
