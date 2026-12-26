@@ -11,6 +11,11 @@
       "chip": "ESP32-S3"
     },
     {
+      "id": "heltec_v4",
+      "name": "Heltec WiFi LoRa 32 V4 OLED (S3R2, 868/915 MHz)",
+      "chip": "ESP32-S3"
+    },
+    {
       "id": "HTIT-WB32LAF",
       "name": "HTIT-WB32LAF",
       "chip": "ESP32-S3"
@@ -33,10 +38,10 @@
   ],
   "channels": {
     "dev": {
-      "version": "dev-49064ad",
+      "version": "dev-fce04ef",
       "date": "2026-12-26",
       "manifest_path": "firmware/dev/{board}/manifest.json",
-      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/49064adc840f1a20a9ca5384dffa5a40c164f826"
+      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/fce04ef8ffa5b234a9a53f107c8eb3a4b2de70fd"
     },
     "stable": {
       "version": "v0.2.0",

@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 TTGO T-Beam (SX1276)",
-  "version": "dev-49064ad",
+  "version": "dev-fce04ef",
   "new_install_prompt_erase": true,
   "builds": [
     {
