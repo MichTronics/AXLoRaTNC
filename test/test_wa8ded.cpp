@@ -859,9 +859,16 @@ void testRadioModes() {
   assert(modem.needsInit());
   TestLoRa<SX1276> older;
   assert(older.init() == Result::Ok);
+  older.chip().status = 1;
+  assert(older.send(packet, sizeof(packet)) == Result::Busy);
   older.chip().status = 2;
   assert(older.send(packet, sizeof(packet)) == Result::Busy);
-  older.chip().status = 0;
+  older.chip().status = 6;
+  assert(older.send(packet, sizeof(packet)) == Result::Busy);
+  older.chip().status = 4;
+  testDio = true;
+  assert(older.send(packet, sizeof(packet)) == Result::Busy);
+  testDio = false;
   assert(older.send(packet, sizeof(packet)) == Result::InProgress);
   older.chip().irq = RADIOLIB_SX127X_CLEAR_IRQ_FLAG_TX_DONE;
   testDio = true;

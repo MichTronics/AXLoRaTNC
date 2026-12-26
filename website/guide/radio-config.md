@@ -109,8 +109,10 @@ can overlap.
 - Persistence gives a transmit probability of (P+1)/256 per clear-channel
   attempt. A failed draw adds one slot, with a 10 ms minimum.
 - A detected LoRa reception postpones TX. The SX1262 checks preamble and
-  header IRQs, and the SX1276 reads its current modem status. Both stay in
-  receive mode during the check. Concurrent starts can still collide.
+  header IRQs, and the SX1276 checks signal detection and synchronization
+  in its modem status. The SX1276's RX-ongoing bit alone does not block TX:
+  it can stay set while continuous reception is idle. Both stay in receive
+  mode during the check. Concurrent starts can still collide.
 
 FullDuplex=1 bypasses the host CSMA delays. The radio still observes a
 100 ms guard after RX, a 50 ms gap after TX and ongoing reception checks.

@@ -65,8 +65,9 @@ class LoRaDriver : public Driver {
   bool receiving() {
     if (failures_ || packetReady()) return true;
     if constexpr (!sx126x) {
-      // RegModemStat: signal detected, synchronized or RX ongoing.
-      return (radio_.getModemStatus() & 0x07) || packetReady();
+      // RxOngoing can remain set while continuous RX is idle.
+      constexpr uint8_t signalDetectedOrSynchronized = 0x03;
+      return (radio_.getModemStatus() & signalDetectedOrSynchronized) || packetReady();
     } else {
       const auto irq = radio_.getIrqFlags();
       if (irq & RADIOLIB_SX126X_IRQ_RX_DONE) return true;
