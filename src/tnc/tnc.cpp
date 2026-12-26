@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #endif
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include "aprs/aprs.h"
 #include "ax25/ax25_fcs.h"
@@ -273,6 +274,7 @@ bool Tnc::setChannelLocal(uint8_t chIdx, const ax25::Address& local) {
 
 void Tnc::loop(bool radioReady) {
   updateUptime();
+  dutyWindow_.expire(dutyNowMs());
   if (!radioReady) radioConfigApplied_ = false;
   ++dedRoundsCount_;
   const uint32_t roundsElapsed = millis() - dedRoundsStartMs_;
@@ -459,21 +461,39 @@ bool Tnc::rawFramePriority(const uint8_t* data, size_t len) const {
   return false;
 }
 
+uint32_t Tnc::dutyNowMs() const {
+#if defined(NRF52_PLATFORM)
+  // The nRF tick counter wraps before millis() reaches UINT32_MAX.
+  updateUptime();
+  return static_cast<uint32_t>(uptimeTicks_ * 1000 / UPTIME_TICKS_PER_SECOND);
+#else
+  return util::nowMs();
+#endif
+}
+
 void Tnc::serviceRawTx(bool radioReady) {
   if (!radioReady) return;
   const uint32_t now = axlora::util::nowMs();
-  if (static_cast<int32_t>(now - nextRawTxAttemptMs_) < 0) return;
+  if (nextRawTxAttemptMs_ && static_cast<int32_t>(now - nextRawTxAttemptMs_) < 0) return;
+  nextRawTxAttemptMs_ = 0;
 
-  PendingRawTx tx{};
-  RawTxQueue* queue = &rawTxPriorityQueue_;
-  if (!queue->peek(tx)) {
-    queue = &rawTxQueue_;
-    if (!queue->peek(tx)) return;
+  RawTxQueue* queue = rawTxPriorityQueue_.empty() ? &rawTxQueue_ : &rawTxPriorityQueue_;
+  PendingRawTx* pending = queue->front();
+  if (!pending) return;
+  // Discard cancelled link attempts even when the budget wait is long.
+  if (pending->chIdx < CHANNEL_COUNT) {
+    const auto& link = channels_[pending->chIdx].link;
+    if (!link.txTokenCurrent(pending->linkToken) || !link.txEpochCurrent(pending->linkEpoch)) {
+      PendingRawTx cancelled;
+      queue->pop(cancelled);
+      return;
+    }
   }
-  if (tx.chIdx < CHANNEL_COUNT &&
-      (!channels_[tx.chIdx].link.txTokenCurrent(tx.linkToken) ||
-       !channels_[tx.chIdx].link.txEpochCurrent(tx.linkEpoch) ||
-       (tx.linkEpoch && !channels_[tx.chIdx].link.txFrameCurrent(tx.data, tx.len)))) {
+  // A data frame waiting for airtime must not hold up a newly arrived ACK.
+  if (pending->dutyRetryMs && static_cast<int32_t>(dutyNowMs() - pending->dutyRetryMs) < 0) return;
+  PendingRawTx tx = *pending;
+  if (tx.chIdx < CHANNEL_COUNT && tx.linkEpoch &&
+      !channels_[tx.chIdx].link.txFrameCurrent(tx.data, tx.len)) {
     queue->pop(tx);
     return;
   }
@@ -492,6 +512,31 @@ void Tnc::serviceRawTx(bool radioReady) {
     }
   }
 
+  // Use the actual encoded frame (including FCS) and active modem settings.
+  const uint32_t airtimeUs = radio::driver().airtimeUs(tx.len);
+  const uint32_t dutyNow = dutyNowMs();
+  const uint32_t wait = dutyCycleEnabled_
+      ? dutyWindow_.waitMs(dutyNow, dutyCyclePpm_, airtimeUs, tx.priority) : 0;
+  if (!airtimeUs || wait == radio::DutyWindow::NEVER) {
+    // An impossible frame would otherwise block this queue indefinitely.
+    LOG_WARN("invalid airtime or frame exceeds hourly budget: %lu us", static_cast<unsigned long>(airtimeUs));
+    queue->pop(tx);
+    ++radio::stats().dutyDrops;
+    ++rawTxQueueDrops_;
+    if (tx.chIdx < CHANNEL_COUNT)
+      channels_[tx.chIdx].link.notifyTxFailed(tx.linkToken, tx.data, tx.len);
+    return;
+  }
+  if (wait) {
+    if (!pending->dutyDeferred) {
+      ++rawTxDeferred_;
+      ++radio::stats().dutyDeferred;
+      pending->dutyDeferred = true;
+    }
+    pending->dutyRetryMs = dutyNow + wait;
+    return;
+  }
+
   ++radioTxStarted_;
   LINFBB_TRACE("LORA_TX_START id=%lu len=%u prio=%u q=%u/%u pq=%u/%u",
                static_cast<unsigned long>(tx.id), static_cast<unsigned>(tx.len),
@@ -501,7 +546,17 @@ void Tnc::serviceRawTx(bool radioReady) {
                static_cast<unsigned>(rawTxPriorityQueue_.size()),
                static_cast<unsigned>(rawTxPriorityQueue_.capacity()));
   const radio::Result result = radio::driver().send(tx.data, tx.len);
+  if (result == radio::Result::Ok || result == radio::Result::HardwareError) {
+    // A TX timeout can occur after RF emission. Charge it conservatively.
+    dutyWindow_.record(dutyNowMs(), airtimeUs, result == radio::Result::Ok);
+    if (dutyCycleEnabled_) {
+      nextRawTxAttemptMs_ = util::nowMs() + radio::DutyWindow::GAP_MS;
+      if (!nextRawTxAttemptMs_) nextRawTxAttemptMs_ = 1;  // 0 means no pending delay.
+    }
+  }
   if (result == radio::Result::Ok) {
+    LOG_RADIO("tx ok len=%u airtime=%lu us", static_cast<unsigned>(tx.len),
+              static_cast<unsigned long>(airtimeUs));
     queue->pop(tx);
     ++rawTx_;
     ++radioTxDone_;
@@ -516,7 +571,6 @@ void Tnc::serviceRawTx(bool radioReady) {
     if (tx.chIdx < CHANNEL_COUNT) {
       channels_[tx.chIdx].link.notifyTxSent(tx.linkToken, tx.data, tx.len);
     }
-    nextRawTxAttemptMs_ = axlora::util::nowMs();
     LINFBB_TRACE("LORA_TX_DONE id=%lu raw_tx=%lu", static_cast<unsigned long>(tx.id),
                  static_cast<unsigned long>(rawTx_));
     return;
@@ -1027,7 +1081,7 @@ void Tnc::handleConsoleLine(char* line) {
     Serial.println("          sendui <DEST> <msg>");
     Serial.println("          beacon [on|off|now|text|dest|interval|path]");
     Serial.println("          mheard [clear]");
-    Serial.println("          digi [on|off|mode ui|all]");
+    Serial.println("          digi [on|off|mode ui|all|wide off|0|1|2|3]");
     Serial.println("          digialias [CALL|off]");
   #if defined(AXLORA_RELAY)
     Serial.println("          manager [name]");
@@ -1250,30 +1304,25 @@ void Tnc::handleConsoleLine(char* line) {
   } else if (strcmp(cmd, "duty") == 0) {
     char* arg = strtok(nullptr, " ");
     if (arg == nullptr) {
-      Serial.printf("duty=%s %.3f%% drops=%lu\n",
-                    dutyCycleEnabled_ ? "on" : "off",
-                    static_cast<double>(dutyCyclePpm_) / 10000.0,
-                    static_cast<unsigned long>(radio::stats().dutyDrops));
+      printDuty();
     } else if (strcmp(arg, "on") == 0) {
       dutyCycleEnabled_ = true;
-      radio::driver().setDutyCycle(dutyCycleEnabled_, dutyCyclePpm_);
       saveRadioConfig();
-      Serial.printf("duty=on %.3f%%\n", static_cast<double>(dutyCyclePpm_) / 10000.0);
+      Serial.printf("duty=on %.4f%%\n", static_cast<double>(dutyCyclePpm_) / 10000.0);
     } else if (strcmp(arg, "off") == 0) {
       dutyCycleEnabled_ = false;
-      radio::driver().setDutyCycle(false, dutyCyclePpm_);
       saveRadioConfig();
       Serial.println("WARNING: duty-cycle guard is OFF. Use only on dummy load/lab setups.");
     } else {
-      const float percent = static_cast<float>(atof(arg));
-      if (percent <= 0.0f || percent > 100.0f) {
+      char* end = nullptr;
+      const double percent = strtod(arg, &end);
+      if (*end || !isfinite(percent) || percent < 0.0001 || percent > 100.0) {
         Serial.println("usage: duty [on|off|percent]");
       } else {
-        dutyCyclePpm_ = static_cast<uint32_t>(percent * 10000.0f);
+        dutyCyclePpm_ = static_cast<uint32_t>(percent * 10000.0 + 1e-8);
         dutyCycleEnabled_ = true;
-        radio::driver().setDutyCycle(true, dutyCyclePpm_);
         saveRadioConfig();
-        Serial.printf("duty=on %.3f%%\n", static_cast<double>(dutyCyclePpm_) / 10000.0);
+        Serial.printf("duty=on %.4f%%\n", static_cast<double>(dutyCyclePpm_) / 10000.0);
       }
     }
 
@@ -1295,7 +1344,6 @@ void Tnc::handleConsoleLine(char* line) {
       dedT2_ = 20;
       dedIPollFrameLength_ = 128;
       dutyCycleEnabled_ = false;
-      radio::driver().setDutyCycle(false, dutyCyclePpm_);
       applyDedLinkConfig();
       saveRadioConfig();
       saveKissConfig();
@@ -1309,7 +1357,6 @@ void Tnc::handleConsoleLine(char* line) {
       kissParams_.fullDuplex = 0;
       dutyCycleEnabled_ = true;
       dutyCyclePpm_ = variant::DUTY_CYCLE_PPM;
-      radio::driver().setDutyCycle(true, dutyCyclePpm_);
       saveRadioConfig();
       saveKissConfig();
       Serial.printf("profile=normal txdelay=30 p=63 slot=10 fulldup=0 duty=%.3f%%\n",
@@ -1458,7 +1505,21 @@ void Tnc::handleConsoleLine(char* line) {
         Serial.println("usage: digi mode <ui|all>");
       }
     }
-    else Serial.println("usage: digi [on|off|mode ui|all]");
+    else if (strcmp(mode, "wide") == 0) {
+      const char* value = strtok(nullptr, " ");
+      if (value && strcmp(value, "off") == 0) value = "0";
+      if (!value) {
+        printDigipeater();
+      } else if (value[1] != '\0' || value[0] < '0' || value[0] > '0' + DigipeaterConfig::MAX_WIDE ||
+                 strtok(nullptr, " ") != nullptr) {
+        Serial.println("usage: digi wide <off|0|1|2|3>");
+      } else {
+        digi_.wide = value[0] - '0';
+        saveSettings();
+        printDigipeater();
+      }
+    }
+    else Serial.println("usage: digi [on|off|mode ui|all|wide off|0|1|2|3]");
 
   } else if (strcmp(cmd, "digialias") == 0) {
     char* value = strtok(nullptr, " ");
@@ -1565,6 +1626,28 @@ void Tnc::printInfo() const {
                 dedLastConnect_[0] != '\0' ? dedLastConnect_ : "---");
 }
 
+void Tnc::printDuty() const {
+  const auto usage = dutyWindow_.usage(dutyNowMs(), dutyCyclePpm_);
+  const auto& stats = radio::stats();
+  Serial.printf("duty=%s %.4f%% window=60min actual=%.4f%%\n",
+                dutyCycleEnabled_ ? "on" : "off",
+                static_cast<double>(dutyCyclePpm_) / 10000.0, usage.percent());
+  Serial.printf("airtime used=%.3fs remaining=%.3fs data=%.3fs control_reserve=%.3fs\n",
+                usage.usedUs / 1e6, usage.remainingUs / 1e6, usage.dataUs() / 1e6, usage.reserveUs / 1e6);
+  Serial.printf("tx_60min=%lu last_tx=%.3fms deferred=%lu drops=%lu\n",
+                static_cast<unsigned long>(usage.packets), usage.lastUs / 1000.0,
+                static_cast<unsigned long>(stats.dutyDeferred), static_cast<unsigned long>(stats.dutyDrops));
+  const uint32_t now = dutyNowMs();
+  PendingRawTx pending{};
+  const bool waiting = (rawTxPriorityQueue_.peek(pending) || rawTxQueue_.peek(pending)) &&
+      pending.dutyRetryMs && static_cast<int32_t>(pending.dutyRetryMs - now) > 0;
+  const char* status = !dutyCycleEnabled_ ? "OFF" : waiting ? "WAITING" :
+      !usage.remainingUs ? "EXHAUSTED" : !usage.dataUs() ? "CONTROL ONLY" : "AVAILABLE";
+  Serial.printf("status=%s", status);
+  if (waiting) Serial.printf(" retry_in=%.3fs", (pending.dutyRetryMs - now) / 1000.0);
+  Serial.println();
+}
+
 void Tnc::printStats() const {
   const radio::Stats& rs = radio::stats();
   Serial.printf("tnc raw_tx=%lu raw_rx=%lu txq=%u/%u ptxq=%u/%u highwater=%lu queued=%lu deferred=%lu qdrops=%lu kiss_txdelay=%u p=%u slot=%u fulldup=%u\n",
@@ -1609,8 +1692,8 @@ void Tnc::printStats() const {
                 static_cast<unsigned long>(kissOutFrames_),
                 static_cast<unsigned long>(kissOutPartialWrites_),
                 static_cast<unsigned long>(kissOutBlockMsMax_));
-  Serial.printf("digi enabled=%u mode=%s tx=%lu ui_tx=%lu conn_tx=%lu dupes=%lu drops=%lu\n",
-                digi_.enabled, digi_.allFrames ? "all" : "ui",
+  Serial.printf("digi enabled=%u mode=%s wide=%u tx=%lu ui_tx=%lu conn_tx=%lu dupes=%lu drops=%lu\n",
+                digi_.enabled, digi_.allFrames ? "all" : "ui", digi_.wide,
                 static_cast<unsigned long>(digiTx_),
                 static_cast<unsigned long>(digiUiTx_),
                 static_cast<unsigned long>(digiConnTx_),
@@ -1625,10 +1708,10 @@ void Tnc::printStats() const {
                 netrom_.enabled, netrom_.alias,
                 static_cast<unsigned long>(netromBroadcasts_),
                 static_cast<unsigned long>(netromRoutesHeard_));
-  Serial.printf("radio tx_ok=%lu tx_fail=%lu rx_ok=%lu rx_fail=%lu duty_drops=%lu duty=%s %.3f%%\n",
+  Serial.printf("radio tx_ok=%lu tx_fail=%lu rx_ok=%lu rx_fail=%lu duty_drops=%lu duty_deferred=%lu duty=%s %.3f%%\n",
                 static_cast<unsigned long>(rs.txOk), static_cast<unsigned long>(rs.txFail),
                 static_cast<unsigned long>(rs.rxOk), static_cast<unsigned long>(rs.rxFail),
-                static_cast<unsigned long>(rs.dutyDrops),
+                static_cast<unsigned long>(rs.dutyDrops), static_cast<unsigned long>(rs.dutyDeferred),
                 dutyCycleEnabled_ ? "on" : "off",
                 static_cast<double>(dutyCyclePpm_) / 10000.0);
   for (uint8_t i = 0; i < CHANNEL_COUNT; ++i) {
@@ -3280,59 +3363,77 @@ bool Tnc::maybeDigipeat(const ax25::Frame& frame) {
   const bool uiFrame = isUiFrame(frame);
   if (!uiFrame && !digi_.allFrames) return false;
   if (ax25::addressEquals(frame.source, local_)) return false;
-  const int repeaterIndex = findNextRepeater(frame);
-  if (repeaterIndex < 0) return false;
+  ax25::Frame repeated = frame;
+  if (!advanceDigiPath(repeated, uiFrame)) return false;
 
+  uint16_t infoCrc = 0;
   if (uiFrame) {
-    const uint16_t infoCrc = axlora::util::crc16Ccitt(frame.info, frame.infoLen);
-    const uint16_t pathCrc = digiPathCrc(frame);
-    if (digiSeen(frame, infoCrc, pathCrc)) { ++digiDupes_; return false; }
-    rememberDigi(frame, infoCrc, pathCrc);
+    infoCrc = axlora::util::crc16Ccitt(frame.info, frame.infoLen);
+    if (digiSeen(frame, infoCrc)) { ++digiDupes_; return false; }
   }
 
-  ax25::Frame repeated = frame;
-  repeated.repeaters[repeaterIndex].repeated = true;
-  uint8_t bytes[MAX_PACKET_BYTES]{};
+  // A new VIA address costs seven bytes. Never substitute an oversize warning
+  // for another station's payload.
+  uint8_t bytes[MAX_LORA_PACKET_BYTES]{};
   size_t len = 0;
-  if (!ax25::encodeFrame(repeated, bytes, sizeof(bytes), len, true)) { ++digiDrops_; return false; }
-  if (!transmitRaw(bytes, len)) { ++digiDrops_; return false; }
+  if (!ax25::encodeFrame(repeated, bytes, sizeof(bytes), len, true) ||
+      !transmitRaw(bytes, len)) {
+    ++digiDrops_;
+    return false;
+  }
   ++digiTx_;
-  if (uiFrame) ++digiUiTx_;
-  else ++digiConnTx_;
+  if (uiFrame) {
+    rememberDigi(frame, infoCrc);
+    ++digiUiTx_;
+  } else {
+    ++digiConnTx_;
+  }
   return true;
 }
 
-int Tnc::findNextRepeater(const ax25::Frame& frame) const {
-  for (uint8_t i = 0; i < frame.repeaterCount; ++i) {
-    if (!frame.repeaters[i].repeated) {
-      return matchesDigiAddress(frame.repeaters[i]) ? static_cast<int>(i) : -1;
+bool Tnc::advanceDigiPath(ax25::Frame& frame, bool uiFrame) {
+  uint8_t i = 0;
+  while (i < frame.repeaterCount && frame.repeaters[i].repeated) {
+    if (uiFrame && ax25::addressEquals(frame.repeaters[i], local_)) return false;
+    ++i;
+  }
+  if (i == frame.repeaterCount) return false;
+
+  ax25::Address& next = frame.repeaters[i];
+  const char* call = next.callsign;
+  // With WIDE enabled, handle WIDEn before any legacy exact alias match.
+  if (uiFrame && digi_.wide && strncmp(call, "WIDE", 4) == 0 &&
+      call[4] >= '0' && call[4] <= '9' && call[5] == '\0') {
+    const uint8_t family = call[4] - '0';
+    if (family > digi_.wide || next.ssid == 0 || next.ssid > family) return false;
+    if (next.ssid > 1) {
+      if (frame.repeaterCount == ax25::MAX_REPEATERS) {
+        ++digiDrops_;
+        return false;
+      }
+      --next.ssid;
+      // Preserve the remaining WIDEn-N and every subsequent path element.
+      for (uint8_t j = frame.repeaterCount; j > i; --j) {
+        frame.repeaters[j] = frame.repeaters[j - 1];
+      }
+      ++frame.repeaterCount;
     }
+    next = local_;
+  } else if (!ax25::addressEquals(next, local_) &&
+             !(digi_.hasAlias && ax25::addressEquals(next, digi_.alias))) {
+    return false;
   }
-  return -1;
+  next.repeated = true;
+  return true;
 }
 
-bool Tnc::matchesDigiAddress(const ax25::Address& address) const {
-  return ax25::addressEquals(address, local_) ||
-         (digi_.hasAlias && ax25::addressEquals(address, digi_.alias));
-}
-
-uint16_t Tnc::digiPathCrc(const ax25::Frame& frame) const {
-  uint8_t raw[ax25::MAX_REPEATERS * 8]{};
-  size_t p = 0;
-  for (uint8_t i = 0; i < frame.repeaterCount && p + 8 <= sizeof(raw); ++i) {
-    if (!ax25::encodeAddress(frame.repeaters[i], i == frame.repeaterCount - 1, &raw[p])) break;
-    p += 7;
-    raw[p++] = frame.repeaters[i].repeated ? 1 : 0;
-  }
-  return axlora::util::crc16Ccitt(raw, p);
-}
-
-bool Tnc::digiSeen(const ax25::Frame& frame, uint16_t infoCrc, uint16_t pathCrc) const {
+bool Tnc::digiSeen(const ax25::Frame& frame, uint16_t infoCrc) const {
+  // Relays change the path, so compare only the invariant parts of a UI frame.
   const uint32_t now = axlora::util::nowMs();
   for (const DigiCacheEntry& entry : digiCache_) {
     if (entry.active && !axlora::util::elapsed(now, entry.seenMs, 30000) &&
-        entry.control == frame.control && entry.infoCrc == infoCrc &&
-        entry.pathCrc == pathCrc && entry.repeaterCount == frame.repeaterCount &&
+        entry.control == frame.control && entry.pid == frame.pid && entry.pidEscaped == frame.pidEscaped &&
+        entry.infoLen == frame.infoLen && entry.infoCrc == infoCrc &&
         ax25::addressEquals(entry.source, frame.source) &&
         ax25::addressEquals(entry.destination, frame.destination)) {
       return true;
@@ -3341,22 +3442,21 @@ bool Tnc::digiSeen(const ax25::Frame& frame, uint16_t infoCrc, uint16_t pathCrc)
   return false;
 }
 
-void Tnc::rememberDigi(const ax25::Frame& frame, uint16_t infoCrc, uint16_t pathCrc) {
+void Tnc::rememberDigi(const ax25::Frame& frame, uint16_t infoCrc) {
   const uint32_t now = axlora::util::nowMs();
-  DigiCacheEntry* slot = nullptr;
+  DigiCacheEntry* slot = &digiCache_[0];
   for (DigiCacheEntry& entry : digiCache_) {
-    if (!entry.active || axlora::util::elapsed(now, entry.seenMs, 30000)) {
-      slot = &entry; break;
-    }
+    if (!entry.active) { slot = &entry; break; }
+    if (now - entry.seenMs > now - slot->seenMs) slot = &entry;
   }
-  if (slot == nullptr) slot = &digiCache_[0];
   slot->active      = true;
   slot->source      = frame.source;
   slot->destination = frame.destination;
   slot->control     = frame.control;
+  slot->pid         = frame.pid;
+  slot->pidEscaped  = frame.pidEscaped;
+  slot->infoLen     = static_cast<uint16_t>(frame.infoLen);
   slot->infoCrc     = infoCrc;
-  slot->pathCrc     = pathCrc;
-  slot->repeaterCount = frame.repeaterCount;
   slot->seenMs      = now;
 }
 
@@ -3364,8 +3464,8 @@ void Tnc::printDigipeater() const {
   char alias[12]{};
   if (digi_.hasAlias) ax25::formatAddress(digi_.alias, alias, sizeof(alias));
   else strcpy(alias, "off");
-  Serial.printf("digipeat=%s mode=%s alias=%s tx=%lu ui_tx=%lu conn_tx=%lu dupes=%lu drops=%lu\n",
-                digi_.enabled ? "on" : "off", digi_.allFrames ? "all" : "ui", alias,
+  Serial.printf("digipeat=%s mode=%s alias=%s wide=%u tx=%lu ui_tx=%lu conn_tx=%lu dupes=%lu drops=%lu\n",
+                digi_.enabled ? "on" : "off", digi_.allFrames ? "all" : "ui", alias, digi_.wide,
                 static_cast<unsigned long>(digiTx_),
                 static_cast<unsigned long>(digiUiTx_),
                 static_cast<unsigned long>(digiConnTx_),
@@ -3606,6 +3706,12 @@ void Tnc::fillDisplayInfo(display::DisplayInfo& out) const {
   const radio::Stats& rs = radio::stats();
   out.txCount  = rs.txOk;
   out.rxCount  = rs.rxOk;
+  const auto usage = dutyWindow_.usage(dutyNowMs(), dutyCyclePpm_);
+  out.dutyEnabled = dutyCycleEnabled_;
+  out.dutyLimitPpm = dutyCyclePpm_;
+  out.dutyUsedUs = usage.usedUs;
+  out.dutyRemainingUs = usage.remainingUs;
+  out.dutyControlOnly = !usage.dataUs();
   out.lastRssi = lastRssi_;
   out.lastSnr  = lastSnr_;
 
@@ -3750,11 +3856,14 @@ void Tnc::loadSettings() {
     radioConfig_.powerDbm        = static_cast<int8_t>(prefs.getChar("r_pwr", variant::DEFAULT_TX_POWER_DBM));
     dutyCycleEnabled_            = prefs.getBool("duty_en", true);
     dutyCyclePpm_                = prefs.getULong("duty_ppm", variant::DUTY_CYCLE_PPM);
+    if (!dutyCyclePpm_ || dutyCyclePpm_ > 1000000) dutyCyclePpm_ = variant::DUTY_CYCLE_PPM;
     serialMode_ = static_cast<SerialMode>(
         prefs.getUChar("mode", static_cast<uint8_t>(SerialMode::Console)));
     digi_.enabled  = prefs.getBool("digi_en",       digi_.enabled);
     digi_.hasAlias = prefs.getBool("digi_alias_en",  digi_.hasAlias);
     digi_.allFrames = prefs.getBool("digi_all",      digi_.allFrames);
+    digi_.wide = prefs.getUChar("digi_wide", digi_.wide);
+    if (digi_.wide > DigipeaterConfig::MAX_WIDE) digi_.wide = 0;
     char addr[16]{};
     prefs.getString("digi_alias", addr, sizeof(addr));
     textToAddress(addr, digi_.alias);
@@ -3805,7 +3914,7 @@ void Tnc::loadSettings() {
     prefs.putUShort("d_hbaud", dedHdlcBaud_);
     prefs.putUShort("d_tbaud", dedTerminalBaud_);
     prefs.putBool  ("d_8bit",   dedEightBitTerminal_);
-    prefs.putBool  ("d_valcs",  dedValidateCallsign_);
+    dedValidateCallsign_ = prefs.getBool("d_valcs", dedValidateCallsign_);
     prefs.putUChar ("d_ctext",  dedCtextMode_);
     prefs.putString("d_utext",  dedUnattendedText_);
     prefs.putString("d_mon",    dedMonitorMode_);
@@ -3862,6 +3971,7 @@ void Tnc::saveSettings() {
   prefs.putBool("digi_en",      digi_.enabled);
   prefs.putBool("digi_alias_en", digi_.hasAlias);
   prefs.putBool("digi_all",      digi_.allFrames);
+  prefs.putUChar("digi_wide",    digi_.wide);
   char text[16]{};
   addressToText(digi_.alias, text, sizeof(text));
   prefs.putString("digi_alias", text);
@@ -3927,26 +4037,19 @@ void Tnc::saveDedConfig() {
     }
   }
   prefs.putString("d_mfilter", filter);
-  char uproto[16]{};
-  prefs.getString("d_uproto", uproto, sizeof(uproto));
-  if (uproto[0] != '\0') textToAddress(uproto, dedUnprotoDestination_);
-  char savedPath[96]{};
-  prefs.getString("d_upath", savedPath, sizeof(savedPath));
-  if (savedPath[0] != '\0') {
-    char destination[12]{}, value[128]{};
-    ax25::formatAddress(dedUnprotoDestination_, destination, sizeof(destination));
-    snprintf(value, sizeof(value), "%s %s", destination, savedPath);
-    ax25::Address parsedDestination{}, path[ax25::MAX_REPEATERS]{};
-    uint8_t count = 0;
-    if (parseDedPath(value, parsedDestination, path, count, false)) {
-      memcpy(dedUnprotoPath_, path, sizeof(path));
-      dedUnprotoPathCount_ = count;
-    } else {
-      LOG_WARN("invalid saved WA8DED unproto path");
-    }
+  char destination[12]{};
+  ax25::formatAddress(dedUnprotoDestination_, destination, sizeof(destination));
+  prefs.putString("d_uproto", destination);
+
+  // Each hop fits a callsign, "-15" and a separator or final NUL.
+  char path[ax25::MAX_REPEATERS * (ax25::CALLSIGN_LEN + 4)]{};
+  size_t pos = 0;
+  for (uint8_t i = 0; i < dedUnprotoPathCount_; ++i) {
+    if (i != 0) path[pos++] = ' ';
+    ax25::formatAddress(dedUnprotoPath_[i], path + pos, sizeof(path) - pos);
+    pos += strlen(path + pos);
   }
-  baudKiss_ = readSerialBaud(prefs, "baud_kiss");
-  baudDed_  = readSerialBaud(prefs, "baud_ded");
+  prefs.putString("d_upath", path);  // An empty path clears a previous route.
   prefs.end();
 }
 
@@ -3961,6 +4064,9 @@ void Tnc::saveKissConfig() {
 }
 
 void Tnc::saveRadioConfig() {
+  // A changed limit, bandwidth or spreading factor can make a pending TX fit.
+  rawTxQueue_.retryDutyNow();
+  rawTxPriorityQueue_.retryDutyNow();
   Preferences prefs;
   if (!prefs.begin("axloratnc", false)) return;
   prefs.putFloat("r_freq", radioConfig_.frequencyMHz);
@@ -3976,7 +4082,6 @@ void Tnc::saveRadioConfig() {
 
 void Tnc::applyRadioConfig() {
   auto& drv = radio::driver();
-  drv.setDutyCycle(dutyCycleEnabled_, dutyCyclePpm_);
   drv.setFrequencyCorrection(radioConfig_.frequencyCorrectionMHz);
   drv.setFrequency(radioConfig_.frequencyMHz);
   drv.setSpreadingFactor(radioConfig_.spreadingFactor);

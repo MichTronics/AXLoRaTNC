@@ -118,12 +118,6 @@ class Sx1262Driver final : public Driver {
     updateRxLed();
     if (data == nullptr || len == 0) return Result::Invalid;
     if (len > MAX_LORA_PACKET_BYTES) return Result::TooLarge;
-    const uint32_t now = util::nowMs();
-    if (!canTransmit(now)) {
-      ++stats().dutyDrops;
-      LOG_RADIO("tx deferred by duty-cycle len=%u", static_cast<unsigned>(len));
-      return Result::Busy;
-    }
     setTxLed(true);
 #if defined(AXLORA_VARIANT_HELTEC_V4)
     digitalWrite(femTxPin_, HIGH);
@@ -151,12 +145,7 @@ class Sx1262Driver final : public Driver {
       LOG_ERR("SX1262 receive restart failed: %d", receiveState);
     }
     if (state == RADIOLIB_ERR_NONE) {
-      lastTxMs_      = now;
-      lastAirTimeMs_ = estimateAirtimeMs(len);
       ++stats().txOk;
-      LOG_RADIO("tx ok len=%u airtime=%lu ms",
-                static_cast<unsigned>(len),
-                static_cast<unsigned long>(lastAirTimeMs_));
       return Result::Ok;
     }
     ++stats().txFail;
@@ -234,13 +223,9 @@ class Sx1262Driver final : public Driver {
     return Result::Ok;
   }
 
-  void setDutyCycle(bool enabled, uint32_t dutyCyclePpm) override {
-    dutyCycleEnabled_ = enabled;
-    dutyCyclePpm_ = dutyCyclePpm == 0 ? variant::DUTY_CYCLE_PPM : dutyCyclePpm;
+  uint32_t airtimeUs(size_t len) override {
+    return radio_.getTimeOnAir(len);
   }
-
-  bool dutyCycleEnabled() const override { return dutyCycleEnabled_; }
-  uint32_t dutyCyclePpm() const override { return dutyCyclePpm_; }
 
   float getRSSI()   override { return radio_.getRSSI(); }
   float getSNR()    override { return radio_.getSNR(); }
@@ -290,26 +275,11 @@ class Sx1262Driver final : public Driver {
     }
   }
 
-  uint32_t estimateAirtimeMs(size_t len) {
-    const RadioLibTime_t airtimeUs = radio_.getTimeOnAir(len);
-    const uint32_t airtimeMs = static_cast<uint32_t>((airtimeUs + 999) / 1000);
-    return airtimeMs == 0 ? 1 : airtimeMs;
-  }
-
-  bool canTransmit(uint32_t now) const {
-    if (!dutyCycleEnabled_) return true;
-    if (lastTxMs_ == 0) return true;
-    const uint32_t minGap = (lastAirTimeMs_ * 1000000UL) / dutyCyclePpm_;
-    return util::elapsed(now, lastTxMs_, minGap);
-  }
-
   Module  module_{radioLibPin(variant::PIN_RADIO_CS),
                   radioLibPin(variant::PIN_RADIO_DIO1),
                   radioLibPin(variant::PIN_RADIO_RST),
                   radioLibPin(variant::PIN_RADIO_BUSY)};
   SX1262  radio_{&module_};
-  uint32_t lastTxMs_      = 0;
-  uint32_t lastAirTimeMs_ = 0;
   uint32_t rxLedOffMs_    = 0;
 #if defined(AXLORA_VARIANT_HELTEC_V3)
   static constexpr uint32_t kTxLedHoldMs = 500;

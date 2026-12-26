@@ -34,8 +34,9 @@ beacon path <CALL1,CALL2|off>  # set repeater path
 <span id="standalone-relay"></span><span id="sensecap-solar-relay"></span>
 
 APRS uses AX.25 UI frames. Use `digi mode ui` to relay UI frames without
-relaying connected-mode AX.25 traffic. See the [Digipeater guide](./digipeater.md)
-for firmware, relay setup and connected-mode operation.
+relaying connected-mode AX.25 traffic. With `digi on`, the default
+[WIDE setting](./digipeater.md#wide-paths) handles `WIDE1-1`, including
+the first hop of `WIDE1-1,WIDE2-1`. Use `digi wide 2` to also handle WIDE2.
 
 ## Mheard
 

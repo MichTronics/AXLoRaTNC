@@ -9,6 +9,7 @@
 #include "ax25/ax25_l2.h"
 #include "display/display.h"
 #include "mailbox.h"
+#include "radio/duty_window.h"
 #include "radio/radio.h"
 #include "util/ringbuffer.h"
 #include "wifi_kiss.h"
@@ -33,6 +34,7 @@ struct KissParams {
 };
 
 struct DigipeaterConfig {
+  static constexpr uint8_t MAX_WIDE = 3;
 #if defined(AXLORA_RELAY)
   bool         enabled  = true;
   bool         allFrames = true;
@@ -42,6 +44,7 @@ struct DigipeaterConfig {
 #endif
   ax25::Address alias{};
   bool         hasAlias = false;
+  uint8_t      wide = 1;  // Highest WIDEn family accepted for UI frames
 };
 
 struct BeaconConfig {
@@ -126,9 +129,10 @@ class Tnc {
     ax25::Address source{};
     ax25::Address destination{};
     uint16_t      infoCrc = 0;
-    uint16_t      pathCrc = 0;
+    uint16_t      infoLen = 0;
     uint8_t       control = 0;
-    uint8_t       repeaterCount = 0;
+    uint8_t       pid = 0;
+    bool          pidEscaped = false;
     uint32_t      seenMs  = 0;
   };
 
@@ -171,6 +175,8 @@ class Tnc {
     uint32_t linkEpoch   = 0;
     uint32_t id          = 0;
     bool     priority    = false;
+    bool     dutyDeferred = false;
+    uint32_t dutyRetryMs = 0;
   };
 
   struct LoopbackTx {
@@ -216,6 +222,11 @@ class Tnc {
       tail_ = (tail_ + 1) % capacity_;
       --count_;
       return true;
+    }
+
+    PendingRawTx* front() { return empty() ? nullptr : &items_[tail_]; }
+    void retryDutyNow() {
+      if (auto* tx = front()) tx->dutyRetryMs = 0;
     }
 
     bool peek(PendingRawTx& out) const {
@@ -271,6 +282,8 @@ class Tnc {
   bool enqueueRawTx(const uint8_t* data, size_t len, uint32_t delayMs, uint8_t chIdx = 0xFF);
   bool rawFramePriority(const uint8_t* data, size_t len) const;
   void serviceRawTx(bool radioReady);
+  uint32_t dutyNowMs() const;
+  void printDuty() const;
   void serviceLoopbackTx();
   bool connectChannel(uint8_t chIdx, const ax25::Address& destination);
   void serviceRadio();
@@ -336,11 +349,9 @@ class Tnc {
 
   // Digipeater
   bool maybeDigipeat(const ax25::Frame& frame);
-  int  findNextRepeater(const ax25::Frame& frame) const;
-  bool matchesDigiAddress(const ax25::Address& address) const;
-  uint16_t digiPathCrc(const ax25::Frame& frame) const;
-  bool digiSeen(const ax25::Frame& frame, uint16_t infoCrc, uint16_t pathCrc) const;
-  void rememberDigi(const ax25::Frame& frame, uint16_t infoCrc, uint16_t pathCrc);
+  bool advanceDigiPath(ax25::Frame& frame, bool uiFrame);
+  bool digiSeen(const ax25::Frame& frame, uint16_t infoCrc) const;
+  void rememberDigi(const ax25::Frame& frame, uint16_t infoCrc);
   void printDigipeater() const;
 
   // Mheard
@@ -389,6 +400,7 @@ class Tnc {
   mutable uint64_t    uptimeTicks_ = 0;
   mutable uint32_t    lastUptimeTicks_ = 0;
   radio::RadioConfig  radioConfig_{};
+  mutable radio::DutyWindow dutyWindow_;
   bool                dutyCycleEnabled_  = true;
   uint32_t            dutyCyclePpm_      = variant::DUTY_CYCLE_PPM;
   bool                radioConfigApplied_ = false;

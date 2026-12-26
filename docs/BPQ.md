@@ -164,6 +164,7 @@ deferred
 qdrops
 raw_tx
 raw_rx
+duty_deferred
 duty_drops
 ```
 

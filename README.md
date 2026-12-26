@@ -26,8 +26,13 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 
 The Seeed SenseCAP Solar firmware is intended for standalone digipeating, not as a host modem.
 
-On OLED-equipped devices, the screen sleeps after 60 seconds without successful
-LoRa packet transmission or reception and wakes on the next radio activity.
+To keep the OLED on, set `-DAXLORA_OLED_TIMEOUT_SEC=0` under `build_flags` in
+`variants/<board>/platformio.ini`, then rebuild and flash the firmware.
+The setting applies to both the TNC and relay builds. The Heltec V3 defaults
+to always on. Other OLED boards default to 60 seconds.
+
+With a positive timeout, the screen sleeps after that many seconds without
+a successful LoRa transmission or reception and wakes on the next one.
 This is checked at the existing one-second display refresh interval. Serial/TCP
 polling alone does not keep it awake; radio and host communication continue
 normally while the screen is off.
@@ -199,11 +204,20 @@ plus RSSI, SNR, frame count, and whether the station was heard via a digipeater.
 digi on / off
 digi mode ui            → relay only UI frames (default)
 digi mode all           → relay UI and connected-mode AX.25 frames
-digialias WIDE1-1         → set secondary alias (callsign or alias matched)
+digi wide 1             → handle WIDE1-1 for UI frames (default)
+digi wide 2             → handle WIDE1 and WIDE2 for UI frames
+digi wide off           → disable automatic WIDE handling
+digialias N0DIG-2       → set a secondary exact-match alias
 digialias off
 ```
 
-The digipeater matches the first unrepeated repeater address against the node callsign or configured alias, sets the H-bit, recalculates FCS, and retransmits. The default `ui` mode relays only AX.25 UI frames for APRS/beacons. `all` mode also relays connected-mode AX.25 frames, allowing connections through a LoRa digi path. A 30-second duplicate cache suppresses UI-frame loops; connected-mode retransmissions are intentionally not cached because repeated I-frames can be part of normal AX.25 recovery.
+The digipeater checks the first unused VIA address. For the node callsign or
+an exact alias, it sets the H-bit and retransmits with a new FCS. With
+[`digi wide 2`](website/guide/digipeater.md#wide-paths), a node named
+`N0DIG-1` turns `WIDE2-2` into `N0DIG-1*,WIDE2-1`. The setting is saved
+and applies to all AX.25 UI frames, including APRS. Duplicate suppression
+ignores VIA changes for 30 seconds. Connected-mode frames in `all` mode
+use exact matches only and can be retransmitted during link recovery.
 
 For a standalone relay with the SenseCAP Solar command interface, choose **Dev**,
 your ESP32 board and **Digipeater** at [the web installer](https://michtronics.github.io/AXLoRaTNC/flash/).
@@ -278,19 +292,26 @@ Use `baud` to check the current rates. The console commands `baud kiss 115200` a
 
 ### Duty Cycle
 
-The duty-cycle guard is enabled by default and stored in NVS.
+The guard uses a rolling 60-minute window shared by all transmissions. The
+869 MHz builds default to 9.5% (342 seconds per hour), the 433 MHz build to
+1%. Saved settings take precedence. Check the limit before using a different
+frequency. The firmware does not select local limits automatically.
 
 ```text
-duty          → show current duty guard state
+duty          → show used and remaining airtime, TX count and queue status
 duty on       → enable guard
 duty off      → disable guard for dummy-load/lab testing
-duty 10       → set 10% duty cycle
+duty 9.5      → enable a 9.5% limit and save it
 duty 1        → set 1% duty cycle
 duty 0.1      → set 0.1% duty cycle
 profile fast  → fastest lab profile; disables duty guard
 ```
 
-Use `duty off` only on a dummy load or shielded lab setup. On 869.480 MHz in EU/NL the normal guard should stay enabled.
+Short packets can follow each other after a 50 ms gap, subject to channel
+access. The last 5% of the budget remains available for AX.25 control frames.
+OLED page 7 shows hourly usage. Only the settings persist across a restart.
+Account for any transmissions before reboot when using the remaining time.
+See the [duty-cycle guide](website/guide/radio-config.md#duty-cycle-guard).
 
 ---
 

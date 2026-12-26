@@ -153,6 +153,7 @@ raw_tx
 deferred
 queued
 qdrops
+duty_deferred
 duty_drops
 ```
 

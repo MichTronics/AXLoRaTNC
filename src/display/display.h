@@ -32,6 +32,13 @@ struct DisplayInfo {
   char     connPeer[12]{};     // peer callsign of first active channel
   char     connState[4]{};     // "OK", "CON", "DIS", "REC"
 
+  // Rolling one-hour TX airtime.
+  bool     dutyEnabled = true;
+  bool     dutyControlOnly = false;
+  uint32_t dutyLimitPpm = variant::DUTY_CYCLE_PPM;
+  uint64_t dutyUsedUs = 0;
+  uint64_t dutyRemainingUs = 0;
+
   // ---- page 2: RF config + baud rates ----
   float    bandwidthKhz = 125.0f;
   uint8_t  codingRate   = 5;
@@ -73,7 +80,7 @@ struct DisplayInfo {
 void init();
 
 // Call periodically from the main loop with a fresh DisplayInfo snapshot.
-// Successful radio TX/RX counters keep the display awake; 60 s idle sleeps it.
+// Successful radio TX/RX resets the idle timer. AXLORA_OLED_TIMEOUT_SEC=0 keeps the OLED on.
 void update(const DisplayInfo& info);
 
 }  // namespace axlora::display

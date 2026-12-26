@@ -54,6 +54,7 @@ struct Frame {
   uint8_t repeaterCount = 0;
   uint8_t control = CTRL_UI;
   uint8_t pid = PID_NO_LAYER3;
+  bool    pidEscaped = false;  // Preserve the two-byte PID when relaying.
   bool    command = true;   // C/R bit: true=command, false=response
   bool    version2 = true;
   bool    dama = false;

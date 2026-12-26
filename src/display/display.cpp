@@ -21,15 +21,16 @@ U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, kOledRst);
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, kOledRst);
 #endif
 
-static constexpr uint8_t PAGE_COUNT       = 6;
+static constexpr uint8_t PAGE_COUNT       = 7;
 static constexpr uint8_t PAGE_DWELL_TICKS = 4;  // calls to update() per page (= 4 s)
 static uint8_t sPage  = 0;
 static uint8_t sTicks = 0;
-#if defined(AXLORA_VARIANT_HELTEC_V3)
-static constexpr uint32_t DISPLAY_IDLE_MS = 0;
-#else
-static constexpr uint32_t DISPLAY_IDLE_MS = 60000;
+#ifndef AXLORA_OLED_TIMEOUT_SEC
+#define AXLORA_OLED_TIMEOUT_SEC 60
 #endif
+static_assert(AXLORA_OLED_TIMEOUT_SEC >= 0 && AXLORA_OLED_TIMEOUT_SEC <= UINT32_MAX / 1000U,
+              "AXLORA_OLED_TIMEOUT_SEC must fit in a 32-bit millisecond timer");
+static constexpr uint32_t DISPLAY_IDLE_MS = AXLORA_OLED_TIMEOUT_SEC * 1000U;
 static bool sReady = false;
 static bool sAwake = true;
 static uint32_t sLastActivityMs = 0;
@@ -248,6 +249,22 @@ void drawPageServices(const axlora::display::DisplayInfo& info) {
   u8g2.drawStr(0, 61, buf);
 }
 
+// ---- Page 7: rolling TX budget ----
+void drawPageDuty(const axlora::display::DisplayInfo& info) {
+  char buf[32]{};
+  drawHeader(info);
+  const char* state = !info.dutyEnabled ? "OFF" : !info.dutyRemainingUs ? "FULL" :
+                      info.dutyControlOnly ? "CTRL" : "ON";
+  snprintf(buf, sizeof(buf), "Duty %s %.2f%%", state, info.dutyLimitPpm / 10000.0);
+  u8g2.drawStr(0, 25, buf);
+  snprintf(buf, sizeof(buf), "Last 60min: %.3f%%", info.dutyUsedUs / 36000000.0);
+  u8g2.drawStr(0, 37, buf);
+  snprintf(buf, sizeof(buf), "Used: %.3fs", info.dutyUsedUs / 1e6);
+  u8g2.drawStr(0, 49, buf);
+  snprintf(buf, sizeof(buf), "Left: %.3fs", info.dutyRemainingUs / 1e6);
+  u8g2.drawStr(0, 61, buf);
+}
+
 }  // namespace
 
 namespace axlora::display {
@@ -341,6 +358,7 @@ void update(const DisplayInfo& info) {
     case 3: drawPageStats(info);    break;
     case 4: drawPageMheard(info);   break;
     case 5: drawPageServices(info); break;
+    case 6: drawPageDuty(info);     break;
     default: drawPageRadio(info);   break;
   }
 

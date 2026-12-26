@@ -93,6 +93,7 @@ bool encodeFrame(const Frame& frame, uint8_t* out, size_t outCap, size_t& outLen
   if (kind(frame.control) == FrameKind::I ||
       uType(frame.control) == UFrameType::UI ||
       uType(frame.control) == UFrameType::XID) {
+    if (frame.pidEscaped) raw[p++] = PID_ESCAPE;
     raw[p++] = frame.pid;
   }
   if (p + frame.infoLen + (includeFcs ? 2 : 0) > outCap || p + frame.infoLen > sizeof(raw)) {
@@ -151,6 +152,7 @@ bool decodeFrame(const uint8_t* data, size_t len, Frame& out, bool expectFcs) {
       if (p >= frameLen) {
         return false;
       }
+      out.pidEscaped = true;
       out.pid = data[p++];
     }
   }

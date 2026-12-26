@@ -132,6 +132,11 @@ accepted. Enabling without saved text returns `NO MESSAGE AVAILABLE`.
 Incoming connections receive the text followed by CR. Mode 2 also handles
 the terminal unattended `//Q` disconnect request.
 
+Use `R 1` to enable digipeating or `R 0` to disable it. The unattended `U`
+setting is independent of `R`. The default [WIDE setting](./digipeater.md#wide-paths)
+accepts `WIDE1-1`. To also handle WIDE2, set `digi wide 2` in the console
+before switching to WA8DED.
+
 `@I` selects a short outstanding I-frame for retransmission with P set
 on the first two retries; at/above the threshold, or on later retries,
 the modem polls with RR. Connected host data supports full 256-byte

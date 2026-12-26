@@ -51,16 +51,16 @@ struct TncTestAccess {
 #if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   static void nodeLine(Tnc& modem, const char* text) { modem.handleNodeLine(0, text); }
 #endif
-#if defined(AXLORA_RELAY)
-  static void relayResponses(Tnc& modem, uint8_t channel) { modem.serviceRelayResponses(channel); }
-  static void input(Tnc& modem, uint8_t channel, const char* text) {
-    modem.processNodeInput(channel, reinterpret_cast<const uint8_t*>(text), strlen(text));
-  }
   static bool repeat(Tnc& modem, const ax25::Frame& frame) { return modem.maybeDigipeat(frame); }
   static bool popRaw(Tnc& modem, ax25::Frame& frame, bool priority = false) {
     Tnc::PendingRawTx tx{};
     auto& queue = priority ? modem.rawTxPriorityQueue_ : modem.rawTxQueue_;
     return queue.pop(tx) && ax25::decodeFrame(tx.data, tx.len, frame, true);
+  }
+#if defined(AXLORA_RELAY)
+  static void relayResponses(Tnc& modem, uint8_t channel) { modem.serviceRelayResponses(channel); }
+  static void input(Tnc& modem, uint8_t channel, const char* text) {
+    modem.processNodeInput(channel, reinterpret_cast<const uint8_t*>(text), strlen(text));
   }
   static bool mheardPending(Tnc& modem, uint8_t channel) {
     return modem.channels_[channel].relayMheardPending;
@@ -149,9 +149,9 @@ class TestRadio : public Driver {
   Result setSpreadingFactor(uint8_t) override { return Result::Ok; }
   Result setBandwidth(float) override { return Result::Ok; }
   Result setCodingRate(uint8_t) override { return Result::Ok; }
-  void setDutyCycle(bool, uint32_t) override {}
-  bool dutyCycleEnabled() const override { return false; }
-  uint32_t dutyCyclePpm() const override { return 0; }
+  uint32_t testAirtimeUs = 103000;
+  size_t estimatedLen = 0;
+  uint32_t airtimeUs(size_t len) override { estimatedLen = len; return testAirtimeUs; }
   float getRSSI() override { return 0; }
   float getSNR() override { return 0; }
   void sleep() override {}
@@ -243,6 +243,30 @@ void testCommands() {
   reply(0, "K", 1, "2 29.02.24 00:00:01");
   reply(0, "K 31.02.24", 2, "INVALID PARAMETER");
   reply(0, "K0", 0);
+}
+
+void testUnprotoPersistence() {
+  const auto checkAfterRestart = [](const char* route) {
+    tnc::Tnc restarted;
+    restarted.begin("N1LOC");
+    tnc::TncTestAccess::hostmode(restarted);
+    Serial.output.clear();
+    tnc::TncTestAccess::command(restarted, 0, "C");
+    std::vector<uint8_t> expected{0, 1};
+    expected.insert(expected.end(), route, route + strlen(route) + 1);
+    assert(Serial.output == expected);
+  };
+
+  reply(0, "C APRS-3 via N1ABCX-15,N2ABCX-15,N3ABCX-15,N4ABCX-15,N5ABCX-15,N6ABCX-15", 0);
+  assert(Preferences::values.at("axloratnc:d_uproto").text == "APRS-3");
+  checkAfterRestart("APRS-3 via N1ABCX-15 N2ABCX-15 N3ABCX-15 N4ABCX-15 N5ABCX-15 N6ABCX-15");
+  reply(0, "@V0", 0);
+  reply(0, "C CQ via DIGI-2", 0);
+  checkAfterRestart("CQ via DIGI-2");
+  reply(0, "C CQ", 0);
+  assert(Preferences::values.at("axloratnc:d_upath").text.empty());
+  checkAfterRestart("CQ");
+  reply(0, "@V1", 0);
 }
 
 void testMonitorAndPolling() {
@@ -591,6 +615,7 @@ void testQueuedLinkTimeouts() {
   deliver();
   assert(sender.sendConnected(0, "first"));
   assert(sender.sendConnected(0, "second"));
+  testMillis += radio::DutyWindow::GAP_MS;  // Let the first I-frame leave after SABM.
   tnc::TncTestAccess::rawService(sender);
   response.control = ax25::makeS(ax25::SFrameType::RR, 1, false);
   deliver();
@@ -752,6 +777,94 @@ void testOversizedRadioFrames() {
   assert(!tnc::TncTestAccess::popRawBytes(sender, sent));
 }
 
+void testDutyQueue() {
+  testMillis = 0;
+  Preferences::values.clear();
+  static tnc::Tnc sender;
+  sender.begin("N1LOC");
+  tnc::TncTestAccess::enableTransmit(sender);
+  tnc::TncTestAccess::fullDuplex(sender);
+  auto& fake = radio::testRadio;
+  fake.transmitted.clear();
+  auto console = [&](const char* command) {
+    char text[64]{};
+    strcpy(text, command);
+    Serial.output.clear();
+    tnc::TncTestAccess::console(sender, text);
+    return std::string(Serial.output.begin(), Serial.output.end());
+  };
+  auto send = [&](uint32_t t) {
+    testMillis = t;
+    tnc::TncTestAccess::rawService(sender);
+  };
+  console("duty 0.1"); // 3600 ms total, 3420 ms for data
+  fake.testAirtimeUs = 1710000;
+  for (int i = 0; i < 3; ++i) assert(sender.sendUi("CQ", "hello"));
+  send(0);
+  assert(fake.estimatedLen == 23);
+  send(49);
+  assert(fake.transmitted.size() == 1);
+  send(50);
+  assert(fake.transmitted.size() == 2);
+  for (unsigned t = 100; t < 1000; t += 50) send(t);
+  assert(fake.transmitted.size() == 2);
+  assert(radio::stats().dutyDeferred == 1 && radio::stats().dutyDrops == 0);
+  assert(console("duty").find("status=WAITING") != std::string::npos);
+
+  // A KISS RR bypasses queued data, but cannot exceed the full budget.
+  ax25::Frame rr{};
+  assert(ax25::parseAddress("N1LOC", rr.source));
+  assert(ax25::parseAddress("N1PEER", rr.destination));
+  rr.control = ax25::makeS(ax25::SFrameType::RR, 1, false);
+  ax25::KissFrame kiss{};
+  assert(ax25::encodeFrame(rr, kiss.data, sizeof(kiss.data), kiss.len, false));
+  fake.testAirtimeUs = 102912;
+  tnc::TncTestAccess::kiss(sender, kiss);
+  send(1000);
+  assert(fake.transmitted.size() == 3 && fake.estimatedLen == 17);
+  tnc::TncTestAccess::kiss(sender, kiss);
+  send(1050);
+  assert(fake.transmitted.size() == 3 && radio::stats().dutyDeferred == 2);
+  display::DisplayInfo info{};
+  sender.fillDisplayInfo(info);
+  assert(info.dutyControlOnly && info.dutyRemainingUs == 77088 && info.dutyUsedUs == 3522912);
+  assert(console("duty").find("tx_60min=3 last_tx=102.912ms") != std::string::npos);
+  send(3600999);
+  assert(fake.transmitted.size() == 3);
+  send(3601000);
+  assert(fake.transmitted.size() == 4);
+  send(3601050);
+  assert(fake.transmitted.size() == 5);
+
+  // No permanent head-of-line block if a single packet exceeds the limit.
+  assert(sender.sendUi("CQ", "large"));
+  fake.testAirtimeUs = 4000000;
+  send(3601100);
+  assert(radio::stats().dutyDrops == 1 && fake.transmitted.size() == 5);
+  assert(sender.sendUi("CQ", "next"));
+  fake.testAirtimeUs = 3300000;
+  send(3601150);
+  assert(fake.transmitted.size() == 5);
+  console("duty 9.5");
+  send(3601151);
+  assert(fake.transmitted.size() == 6);
+  console("duty off");
+  assert(sender.sendUi("CQ", "lab"));
+  send(3601250);
+  console("duty on");
+  sender.fillDisplayInfo(info);
+  assert(info.dutyLimitPpm == 95000 && info.dutyUsedUs == 6805824);
+  assert(console("duty nan").find("usage:") != std::string::npos);
+  assert(console("duty 1x").find("usage:") != std::string::npos);
+  assert(console("duty 0.00001").find("usage:") != std::string::npos);
+  fake.testAirtimeUs = 103000;
+  fake.transmitted.clear();
+  radio::stats() = {};
+  Preferences::values.clear();
+  Serial.output.clear();
+  testMillis = 0;
+}
+
 void testSerialBaudRates() {
   const auto check = [](uint32_t kiss, uint32_t ded) {
     tnc::Tnc station;
@@ -889,6 +1002,157 @@ void testSolarMheardAge() {
   assert(row.find("1 hour ago", row.find("1 hour ago") + 1) != std::string::npos);
 }
 #endif
+
+void testWideDigipeating() {
+  using Access = tnc::TncTestAccess;
+  testMillis = 100;
+  Preferences::values.clear();
+  static tnc::Tnc first, second;
+  first.begin("N1DIG-1");
+  auto console = [](tnc::Tnc& station, std::string command) {
+    Serial.output.clear();
+    Access::console(station, command.data());
+    return std::string(Serial.output.begin(), Serial.output.end());
+  };
+  auto address = [](const char* name, bool used = false) {
+    ax25::Address a{};
+    assert(ax25::parseAddress(name, a));
+    a.repeated = used;
+    return a;
+  };
+  ax25::Frame frame{}, sent{}, last{};
+  frame.source = address("N1SRC-7");
+  frame.destination = address("APRS");
+  frame.repeaters[0] = address("WIDE2-2");
+  frame.repeaterCount = 1;
+  frame.infoLen = 3;
+  frame.info[0] = '>';
+  frame.info[2] = 0xFE;
+  assert(console(first, "digi on").find("wide=1") != std::string::npos);
+  assert(!Access::repeat(first, frame));
+  ax25::Frame localHop = frame;
+  localHop.repeaters[0] = address("WIDE1-1");
+  localHop.source = address("N1DIG-1");
+  assert(!Access::repeat(first, localHop));
+  localHop.source = address("N1SRC-8");
+  assert(Access::repeat(first, localHop) && Access::popRaw(first, sent));
+  assert(sent.repeaterCount == 1 && sent.repeaters[0].repeated);
+  assert(ax25::addressEquals(sent.repeaters[0], address("N1DIG-1")));
+  console(first, "digi wide off");
+  static tnc::Tnc disabled;
+  disabled.begin("N1DIG-1");
+  assert(console(disabled, "digi").find("wide=0") != std::string::npos);
+  assert(!Access::repeat(disabled, localHop));
+  console(first, "digi wide 2");
+  for (const char* bad : {"4", "2x", "-1", "1 2"}) {
+    assert(console(first, std::string("digi wide ") + bad).find("usage:") != std::string::npos);
+  }
+  second.begin("N2DIG-2");
+  assert(console(second, "digi").find("wide=2") != std::string::npos);
+  console(first, "digi mode ui");
+
+  // Receive a real encoded frame in unattended mode. U alone must not enable R.
+  Access::hostmode(first);
+  Access::enableTransmit(first);
+  Access::command(first, 0, "R0");
+  Access::command(first, 0, "U1Away");
+  radio::RxPacket rx{};
+  assert(ax25::encodeFrame(frame, rx.data, sizeof(rx.data), rx.len, true));
+  radio::testRadio.packets.push_back(rx);
+  Access::receive(first);
+  assert(!Access::popRaw(first, sent));
+  Access::command(first, 0, "R1");
+  radio::testRadio.packets.push_back(rx);
+  Access::receive(first);
+  assert(Access::popRaw(first, sent));
+  assert(sent.repeaterCount == 2 && sent.repeaters[0].repeated && !sent.repeaters[1].repeated);
+  assert(ax25::addressEquals(sent.repeaters[0], address("N1DIG-1")));
+  assert(ax25::addressEquals(sent.repeaters[1], address("WIDE2-1")));
+  assert(Access::repeat(second, sent) && Access::popRaw(second, last));
+  assert(last.repeaterCount == 2 && last.repeaters[0].repeated && last.repeaters[1].repeated);
+  assert(ax25::addressEquals(last.repeaters[0], sent.repeaters[0]));
+  assert(ax25::addressEquals(last.repeaters[1], address("N2DIG-2")));
+  assert(ax25::addressEquals(last.source, frame.source) && ax25::addressEquals(last.destination, frame.destination));
+  assert(last.pid == frame.pid && last.control == frame.control && last.infoLen == frame.infoLen);
+  assert(memcmp(frame.info, last.info, frame.infoLen) == 0);
+
+  // Different path, same UI frame. A different PID is a separate packet.
+  sent.repeaters[0] = address("N3DIG", true);
+  assert(!Access::repeat(first, sent));
+  sent.pid = 0xCF;
+  assert(Access::repeat(first, sent) && Access::popRaw(first, last));
+  assert(last.pid == 0xCF && !last.pidEscaped);
+  sent.pidEscaped = true;
+  assert(Access::repeat(first, sent) && Access::popRaw(first, last));
+  assert(last.pid == 0xCF && last.pidEscaped && last.infoLen == sent.infoLen);
+  testMillis += 30000;
+  sent.repeaters[0] = address("N1DIG-1", true);
+  assert(!Access::repeat(first, sent));  // Even after the cache expires.
+  sent.repeaters[0] = address("N3DIG");
+  assert(!Access::repeat(first, sent));  // Never skip an unused hop.
+  assert(Access::repeat(first, frame) && Access::popRaw(first, sent));
+
+  console(second, "digi mode all");
+  frame.control = ax25::CTRL_SABM;
+  assert(!Access::repeat(second, frame));
+  frame.control = ax25::CTRL_UI;
+  ++frame.info[2];
+  for (const char* invalid : {"WIDE", "WIDE0-1", "WIDE2", "WIDE2-5", "WIDE3-1", "WIDE12-1"}) {
+    frame.repeaters[0] = address(invalid);
+    assert(!Access::repeat(second, frame));
+  }
+  console(second, "digialias WIDE1-1");
+  frame.repeaters[0] = address("WIDE1-1");
+  frame.repeaters[1] = address("WIDE2-1");
+  frame.repeaterCount = 2;
+  assert(Access::repeat(second, frame) && Access::popRaw(second, sent));
+  assert(sent.repeaterCount == 2 && ax25::addressEquals(sent.repeaters[0], address("N2DIG-2")));
+  assert(sent.repeaters[0].repeated && !sent.repeaters[1].repeated);
+  assert(ax25::addressEquals(sent.repeaters[1], frame.repeaters[1]));
+  console(second, "digi wide off");
+  ++frame.info[1];
+  assert(Access::repeat(second, frame) && Access::popRaw(second, sent));
+  assert(sent.repeaters[0].repeated && ax25::addressEquals(sent.repeaters[0], frame.repeaters[0]));
+
+  console(second, "digi wide 3");
+  frame.repeaters[0] = address("N3DIG", true);
+  frame.repeaters[1] = address("WIDE3-3");
+  for (uint8_t i = 2; i < ax25::MAX_REPEATERS; ++i) frame.repeaters[i] = address("N4DIG");
+  frame.repeaterCount = ax25::MAX_REPEATERS;
+  ++frame.info[1];
+  assert(!Access::repeat(second, frame));
+  frame.repeaters[1] = address("WIDE3-1");  // Replacement fits even with six VIA addresses.
+  assert(Access::repeat(second, frame) && Access::popRaw(second, sent));
+  assert(sent.repeaterCount == ax25::MAX_REPEATERS && sent.repeaters[1].repeated);
+  frame.repeaters[1] = address("WIDE3-3");
+  ++frame.info[1];
+  --frame.repeaterCount;
+  assert(Access::repeat(second, frame) && Access::popRaw(second, sent));
+  assert(sent.repeaterCount == ax25::MAX_REPEATERS);
+  assert(sent.repeaters[0].repeated && ax25::addressEquals(sent.repeaters[0], frame.repeaters[0]));
+  assert(sent.repeaters[1].repeated && ax25::addressEquals(sent.repeaters[1], address("N2DIG-2")));
+  assert(!sent.repeaters[2].repeated && ax25::addressEquals(sent.repeaters[2], address("WIDE3-2")));
+  assert(ax25::addressEquals(sent.repeaters[3], frame.repeaters[2]));
+
+  frame.repeaterCount = 1;
+  frame.repeaters[0] = address("WIDE2-2");
+  frame.infoLen = MAX_LORA_PACKET_BYTES - 18 - 2 * 7 + 1;
+  assert(!Access::repeat(second, frame));
+  assert(!Access::popRaw(second, sent));
+  --frame.infoLen;
+  assert(Access::repeat(second, frame) && Access::popRaw(second, sent));
+  assert(sent.infoLen == frame.infoLen);
+  console(second, "digi wide 0");
+  ++frame.info[1];
+  assert(!Access::repeat(second, frame));
+  console(second, "digi wide 2");
+  console(second, "mode kiss");
+  assert(ax25::encodeFrame(frame, rx.data, sizeof(rx.data), rx.len, true));
+  radio::testRadio.packets.push_back(rx);
+  Access::receive(second);
+  assert(!Access::popRaw(second, sent));
+  Preferences::values.clear();
+}
 
 #if defined(AXLORA_RELAY)
 void testRelay() {
@@ -1090,10 +1354,17 @@ void testRelay() {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
+  testDutyQueue();
+  std::cout << "Duty queue tests passed" << std::endl;
+  if (argc == 2 && strcmp(argv[1], "--duty") == 0) {
+    testQueuedLinkTimeouts();
+    return 0;
+  }
   modem.begin("N1LOC");
   tnc::TncTestAccess::hostmode(modem);
   testCommands();
+  testUnprotoPersistence();
   testMonitorAndPolling();
   testChannelsAndMaximumPayload();
   testIncomingConnectText();
@@ -1103,6 +1374,8 @@ int main() {
   testOversizedRadioFrames();
   testSerialBaudRates();
   testMheardAges();
+  testWideDigipeating();
+  std::cout << "WIDEn-N digipeater tests passed\n";
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   testSolarMheardAge();
 #endif

@@ -60,19 +60,12 @@ class Sx1276Driver final : public Driver {
     if (len > MAX_LORA_PACKET_BYTES) {
       return Result::TooLarge;
     }
-    const uint32_t now = util::nowMs();
-    if (!canTransmit(now)) {
-      ++stats().dutyDrops;
-      return Result::Busy;
-    }
     setTxLed(true);
     const int16_t state = radio_.transmit(const_cast<uint8_t*>(data), len);
     setTxLed(false);
     rxFlag_ = false;
     radio_.startReceive();
     if (state == RADIOLIB_ERR_NONE) {
-      lastTxMs_ = now;
-      lastAirTimeMs_ = estimateAirtimeMs(len);
       ++stats().txOk;
       return Result::Ok;
     }
@@ -160,13 +153,9 @@ class Sx1276Driver final : public Driver {
     return Result::Ok;
   }
 
-  void setDutyCycle(bool enabled, uint32_t dutyCyclePpm) override {
-    dutyCycleEnabled_ = enabled;
-    dutyCyclePpm_ = dutyCyclePpm == 0 ? variant::DUTY_CYCLE_PPM : dutyCyclePpm;
+  uint32_t airtimeUs(size_t len) override {
+    return radio_.getTimeOnAir(len);
   }
-
-  bool dutyCycleEnabled() const override { return dutyCycleEnabled_; }
-  uint32_t dutyCyclePpm() const override { return dutyCyclePpm_; }
 
   float getRSSI() override { return radio_.getRSSI(); }
   float getSNR() override { return radio_.getSNR(); }
@@ -201,23 +190,6 @@ class Sx1276Driver final : public Driver {
     }
   }
 
-  uint32_t estimateAirtimeMs(size_t len) {
-    const RadioLibTime_t airtimeUs = radio_.getTimeOnAir(len);
-    const uint32_t airtimeMs = static_cast<uint32_t>((airtimeUs + 999) / 1000);
-    return airtimeMs == 0 ? 1 : airtimeMs;
-  }
-
-  bool canTransmit(uint32_t now) const {
-    if (!dutyCycleEnabled_) {
-      return true;
-    }
-    if (lastTxMs_ == 0) {
-      return true;
-    }
-    const uint32_t minGap = (lastAirTimeMs_ * 1000000UL) / dutyCyclePpm_;
-    return util::elapsed(now, lastTxMs_, minGap);
-  }
-
   Module module_{radioLibPin(variant::PIN_RADIO_CS),
                  radioLibPin(variant::PIN_RADIO_DIO1),
                  radioLibPin(variant::PIN_RADIO_RST),
@@ -225,11 +197,7 @@ class Sx1276Driver final : public Driver {
   SX1276 radio_{&module_};
   float logicalFrequencyMHz_ = variant::DEFAULT_FREQUENCY_MHZ;
   float frequencyCorrectionMHz_ = variant::DEFAULT_FREQUENCY_CORRECTION_MHZ;
-  uint32_t lastTxMs_ = 0;
-  uint32_t lastAirTimeMs_ = 0;
   uint32_t rxLedOffMs_ = 0;
-  bool dutyCycleEnabled_ = true;
-  uint32_t dutyCyclePpm_ = variant::DUTY_CYCLE_PPM;
 };
 
 Sx1276Driver sx1276Driver;

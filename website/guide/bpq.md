@@ -127,7 +127,7 @@ mheard
 mode kiss
 ```
 
-Watch these counters: `txq` `queued` `deferred` `qdrops` `raw_tx` `raw_rx` `duty_drops`.
+Watch these counters: `txq` `queued` `deferred` `qdrops` `raw_tx` `raw_rx` `duty_deferred` `duty_drops`.
 
 If `deferred` grows quickly, CSMA or duty-cycle is holding back frames. For the fast lab profile, `duty_drops` should stay at zero.
 

@@ -20,7 +20,9 @@ $displaySources = @('test\test_display.cpp', 'src\display\display.cpp') |
   ForEach-Object { '"' + (Join-Path $root $_) + '"' }
 $setup = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
-  '" && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 ' +
+  '" && cl /nologo /std:c++17 /EHsc /W3 ' + ($includes -join ' ') +
+  ' "' + (Join-Path $root 'test\test_duty_window.cpp') + '" /Fe:duty-tests.exe && duty-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:wa8ded-tests.exe && wa8ded-tests.exe' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_RELAY ' +
@@ -35,6 +37,9 @@ $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_HAS_OLED ' +
   ($includes -join ' ') + ' ' + ($displaySources -join ' ') +
   ' /Fe:display-tests.exe && display-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_HAS_OLED /DAXLORA_OLED_TIMEOUT_SEC=0 ' +
+  ($includes -join ' ') + ' ' + ($displaySources -join ' ') +
+  ' /Fe:display-always-on-tests.exe && display-always-on-tests.exe' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_HAS_OLED /DAXLORA_OLED_SH1106 ' +
   ($includes -join ' ') + ' ' + ($displaySources -join ' ') +
   ' /Fe:display-sh1106-tests.exe && display-sh1106-tests.exe'

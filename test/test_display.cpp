@@ -2,6 +2,7 @@
 #include "native/U8g2lib.h"
 #include "display/display.h"
 #include <cassert>
+#include <algorithm>
 #include <iostream>
 
 namespace axlora::util {
@@ -21,6 +22,16 @@ uint32_t reset(uint32_t now) {
 void update(uint32_t now, const DisplayInfo& info) {
   testMillis = now;
   axlora::display::update(info);
+}
+
+void testAlwaysOn() {
+  const uint32_t ready = reset(UINT32_MAX - 10000U);
+  DisplayInfo info{};
+  const unsigned rendered = testOled.buffersSent;
+  update(ready + 60000U, info);
+  update(ready + 3600000U, info);
+  assert(testOled.powerCommands.empty());
+  assert(testOled.buffersSent == rendered + 2);
 }
 
 void testIdleAndRadioWake() {
@@ -86,6 +97,19 @@ void testMillisWraparound() {
   assert((testOled.powerCommands == std::vector<uint8_t>{1, 0, 1}));
 }
 
+void testDutyPage() {
+  const uint32_t ready = reset(0);
+  DisplayInfo info{};
+  info.dutyLimitPpm = 95000;
+  info.dutyUsedUs = 333000000;
+  info.dutyRemainingUs = 9000000;
+  info.dutyControlOnly = true;
+  for (uint32_t t = 1; t <= 24; ++t) update(ready + t * 1000, info);
+  const auto& lines = testOled.lines;
+  for (const char* expected : {"Duty CTRL 9.50%", "Last 60min: 9.250%", "Used: 333.000s", "Left: 9.000s"})
+    assert(std::find(lines.begin(), lines.end(), expected) != lines.end());
+}
+
 void testInitializationFailure() {
   testOled = TestOled{};
   testOled.beginSuccess = false;
@@ -101,9 +125,14 @@ void testInitializationFailure() {
 }
 
 int main() {
+#if defined(AXLORA_OLED_TIMEOUT_SEC) && AXLORA_OLED_TIMEOUT_SEC == 0
+  testAlwaysOn();
+#else
   testIdleAndRadioWake();
   testActivityRefreshesTimeout();
   testMillisWraparound();
+#endif
+  testDutyPage();
   testInitializationFailure();
   std::cout << "Display idle/wake tests passed\n";
 }
