@@ -859,13 +859,22 @@ void testRadioModes() {
   assert(modem.needsInit());
   TestLoRa<SX1276> older;
   assert(older.init() == Result::Ok);
-  older.chip().status = 2;
-  assert(older.send(packet, sizeof(packet)) == Result::Busy);
-  older.chip().status = 0;
-  assert(older.send(packet, sizeof(packet)) == Result::InProgress);
-  older.chip().irq = RADIOLIB_SX127X_CLEAR_IRQ_FLAG_TX_DONE;
+  for (int status : {0x01, 0x02, 0x05, 0x06}) {
+    older.chip().status = status;
+    assert(older.send(packet, sizeof(packet)) == Result::Busy);
+  }
+  older.chip().status = 0x04;
   testDio = true;
-  assert(older.pollTx() == Result::Ok && !older.tx);
+  assert(older.send(packet, sizeof(packet)) == Result::Busy);
+  testDio = false;
+  // RxOngoing alone must not block TX when no packet is waiting.
+  for (int status : {0x00, 0x04}) {
+    older.chip().status = status;
+    assert(older.send(packet, sizeof(packet)) == Result::InProgress);
+    older.chip().irq = RADIOLIB_SX127X_CLEAR_IRQ_FLAG_TX_DONE;
+    testDio = true;
+    assert(older.pollTx() == Result::Ok && !older.tx);
+  }
   testMillis = 0;
   radio::stats() = {};
 }
