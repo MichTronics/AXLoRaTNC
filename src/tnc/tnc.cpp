@@ -180,6 +180,10 @@ static bool isValidBaud(uint32_t baud) {
   return false;
 }
 
+static uint32_t readSerialBaud(Preferences& prefs, const char* key) {
+  const uint32_t baud = prefs.getULong(key, variant::SERIAL_BAUD);
+  return isValidBaud(baud) ? baud : variant::SERIAL_BAUD;
+}
 
 }  // namespace
 
@@ -3834,10 +3838,8 @@ void Tnc::loadSettings() {
         LOG_WARN("invalid saved WA8DED unproto path");
       }
     }
-    baudKiss_ = prefs.getULong("baud_kiss", 9600U);
-    baudDed_  = prefs.getULong("baud_ded",  9600U);
-    if (!isValidBaud(baudKiss_)) baudKiss_ = 9600U;
-    if (!isValidBaud(baudDed_))  baudDed_  = 9600U;
+    baudKiss_ = readSerialBaud(prefs, "baud_kiss");
+    baudDed_  = readSerialBaud(prefs, "baud_ded");
     prefs.end();
   }
 #if defined(AXLORA_VARIANT_STATION_G2)
@@ -3943,10 +3945,8 @@ void Tnc::saveDedConfig() {
       LOG_WARN("invalid saved WA8DED unproto path");
     }
   }
-  baudKiss_ = prefs.getULong("baud_kiss", 9600U);
-  baudDed_  = prefs.getULong("baud_ded",  9600U);
-  if (!isValidBaud(baudKiss_)) baudKiss_ = 9600U;
-  if (!isValidBaud(baudDed_))  baudDed_  = 9600U;
+  baudKiss_ = readSerialBaud(prefs, "baud_kiss");
+  baudDed_  = readSerialBaud(prefs, "baud_ded");
   prefs.end();
 }
 

@@ -79,7 +79,7 @@ Build and flash:
 ```sh
 ./venv/bin/pio run -e devkitv1_e22                        # build only
 ./venv/bin/pio run -e devkitv1_e22 --target upload        # build + flash
-./venv/bin/pio device monitor -b 9600                     # serial monitor
+./venv/bin/pio device monitor -b 115200                    # serial monitor
 ```
 
 ## LoRa defaults
@@ -261,7 +261,8 @@ mode ded          → switch to WA8DED hostmode
 
 Serial mode changes are not persisted. A KISS host's first FEND (`0xC0`) or `KISS ON` enters KISS automatically; the KISS Return frame `C0 FF C0` goes back to the console.
 WA8DED clients can enter hostmode directly from the console with `ESC JHOST1 CR`.
-On UART connections, the host must initially use the console baud rate (115200).
+On UART connections, start at the fixed console speed of 115200 baud. KISS and WA8DED also default to 115200 baud.
+Use `baud` to check the current rates. The console commands `baud kiss 115200` and `baud ded 115200` restore the defaults if you previously saved other rates.
 
 ### Duty Cycle
 

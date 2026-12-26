@@ -752,6 +752,29 @@ void testOversizedRadioFrames() {
   assert(!tnc::TncTestAccess::popRawBytes(sender, sent));
 }
 
+void testSerialBaudRates() {
+  const auto check = [](uint32_t kiss, uint32_t ded) {
+    tnc::Tnc station;
+    station.begin("N1LOC");
+    display::DisplayInfo info{};
+    station.fillDisplayInfo(info);
+    assert(info.baudKiss == kiss);
+    assert(info.baudDed == ded);
+  };
+  Preferences::values.clear();
+  check(115200, 115200);
+  Preferences prefs;
+  assert(prefs.begin("axloratnc", false));
+  prefs.putULong("baud_kiss", 9600);
+  prefs.putULong("baud_ded", 12345);
+  check(9600, 115200);
+  prefs.putULong("baud_kiss", 0);
+  prefs.putULong("baud_ded", 57600);
+  check(115200, 57600);
+  prefs.end();
+  Preferences::values.clear();
+}
+
 void testMheardAges() {
   testMillis = 0;
   Preferences::values.clear();
@@ -1078,6 +1101,7 @@ int main() {
   testLinkTimeouts();
   testQueuedLinkTimeouts();
   testOversizedRadioFrames();
+  testSerialBaudRates();
   testMheardAges();
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   testSolarMheardAge();

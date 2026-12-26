@@ -25,7 +25,7 @@ directory. Set your callsign and actual USB serial device in the example config.
 For serial KISS, GPNG uses one baud rate for both startup commands and binary
 frames. Match it to the Heltec's console speed:
 
-1. Open the Heltec console at 115200 baud and enter `baud kiss 115200`.
+1. Open the Heltec console at 115200 baud and enter `baud`. If KISS differs from its default of 115200, enter `baud kiss 115200`.
 2. Close the serial monitor so that GPNG can open the same port.
 3. In GPNG Radio setup, select KISS, Serial, your Heltec's port, and 115200 baud.
 	Use KISS port 0 and the `AXLoRaTNC` open profile from the example.

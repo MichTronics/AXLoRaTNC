@@ -407,8 +407,8 @@ class Tnc {
 #if defined(AXLORA_VARIANT_STATION_G2)
   WifiKiss          wifiKiss_;
 #endif
-  uint32_t          baudKiss_    = 9600;
-  uint32_t          baudDed_     = 9600;
+  uint32_t          baudKiss_    = variant::SERIAL_BAUD;
+  uint32_t          baudDed_     = variant::SERIAL_BAUD;
 
   // WA8DED host framing state
   uint8_t dedHeader_[3]{};

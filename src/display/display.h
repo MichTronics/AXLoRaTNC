@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "axlora_config.h"
 
 namespace axlora::display {
 
@@ -34,8 +35,8 @@ struct DisplayInfo {
   // ---- page 2: RF config + baud rates ----
   float    bandwidthKhz = 125.0f;
   uint8_t  codingRate   = 5;
-  uint32_t baudKiss     = 9600;
-  uint32_t baudDed      = 9600;
+  uint32_t baudKiss     = variant::SERIAL_BAUD;
+  uint32_t baudDed      = variant::SERIAL_BAUD;
   bool     dedHostMode  = false;
   uint8_t  dedSelectedChannel = 0;
   uint8_t  dedLastCallsignChannel = 0;

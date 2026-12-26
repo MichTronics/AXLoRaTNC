@@ -12,9 +12,9 @@ Frame format (host mode, after JHOST1):
                [channel][6-7][len-1][data...]   — binary counted data
 
 Usage:
-    python3 scripts/ded-sniffer.py [/dev/ttyACM0] [9600]
-    python3 scripts/ded-sniffer.py /dev/ttyACM0 9600 -p   # show G/L polls
-    python3 scripts/ded-sniffer.py /dev/ttyACM0 9600 -v   # hex dump payloads
+    python3 scripts/ded-sniffer.py [/dev/ttyACM0] [115200]
+    python3 scripts/ded-sniffer.py /dev/ttyACM0 115200 -p   # show G/L polls
+    python3 scripts/ded-sniffer.py /dev/ttyACM0 115200 -v   # hex dump payloads
 
 Then point LinFBB at the PTY device shown on startup (update port.sys or
 symlink the PTY to the device LinFBB expects, e.g. /dev/ttyS0).
@@ -307,7 +307,7 @@ def main():
     import argparse
     ap = argparse.ArgumentParser(description="AXLoRaTNC WA8DED hostmode proxy sniffer")
     ap.add_argument("dev",  nargs="?", default="/dev/ttyACM0", help="TNC serial device")
-    ap.add_argument("baud", nargs="?", type=int, default=9600,  help="Baud rate")
+    ap.add_argument("baud", nargs="?", type=int, default=115200, help="Baud rate (default: %(default)s)")
     ap.add_argument("-v", "--verbose",    action="store_true", help="Hex dump payloads")
     ap.add_argument("-p", "--show-polls", action="store_true", help="Show G/L/@B poll frames")
     ap.add_argument("-o", "--output",     metavar="FILE",      help="Also write log to FILE")

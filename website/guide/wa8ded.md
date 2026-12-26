@@ -9,8 +9,9 @@ For FBB using Linux AX.25, see the [FBB KISS guide](/guide/fbb-kiss).
 
 From the console, send `ESC JHOST1 CR` directly. Alternatively, enter
 `mode ded`, then send `ESC JHOST1 CR` from WA8DED terminal mode.
-UART clients must initially use the console baud rate (115200); USB CDC
-has no corresponding physical baud-rate constraint.
+UART clients start at the console speed of 115200 baud. WA8DED defaults to
+the same speed. Use `baud ded 115200` in the console to restore this default.
+USB CDC has no corresponding physical baud-rate constraint.
 
 `JHOST0` acknowledges in binary before returning to terminal mode.
 In terminal mode, `ESC CONSOLE CR` returns to the console.
