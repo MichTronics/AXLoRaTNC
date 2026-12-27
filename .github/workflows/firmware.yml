@@ -64,7 +64,9 @@ jobs:
         run: pip install platformio
 
       - name: Build ${{ matrix.env }}
-        run: pio run -e ${{ matrix.env }}
+        run: |
+          printf '#define AXLORA_BUILD "%s"\n' "${GITHUB_SHA::8}" > include/axlora_build.h
+          pio run -e ${{ matrix.env }}
 
       - name: Collect binaries
         run: |
@@ -171,6 +173,7 @@ jobs:
         run: |
           cd website
           npm install
+          node ../test/test_manager.mjs
           npm run build
 
       # ── Get current gh-pages state (partial-update pattern) ──────────────

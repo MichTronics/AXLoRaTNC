@@ -1629,7 +1629,61 @@ void testRelay() {
 }
 #endif
 
+static std::string consoleRequest(tnc::Tnc& station, std::string request) {
+  Serial.output.clear();
+  request += '\r';
+  Serial.input.insert(Serial.input.end(), request.begin(), request.end());
+  while (Serial.available()) station.loop(true);
+  return std::string(Serial.output.begin(), Serial.output.end());
+}
+
+static void testConfigProtocol() {
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  station.loop(true);
+  const auto ask = [&](const std::string& command) {
+    return consoleRequest(station, "config " + command);
+  };
+  assert(ask("get").find("@AXL 0 {\"schema\":1") != std::string::npos);
+  for (const char* command : {
+      "set ab callsign \"n0test-15\"", "set ab path \"TEST-1,WIDE2-1\"",
+      "set ab sf 9", "set ab frequency 869.4625", "set ab power 12",
+      "set ab bandwidth 125", "set ab cr 6", "set ab guard true", "set ab duty 0.0001",
+      "set ab digiAlias \"TEST\"", "set ab wide 2", "set ab mode \"ui\"",
+      "set ab alias \"ams\"", "set ab ident \"Test node\"", "set ab broadcast 3600",
+      "set ab interval 600", "set ab destination \"APRS\"", "import ab text \"a\\\"b\\\\c\""
+  }) assert(ask(command).find("@AXL ab {\"ok\":true}") != std::string::npos);
+  const auto snapshot = ask("export ff");
+  for (const char* fragment : {"\"callsign\":\"N0TEST-15\"", "\"path\":\"TEST-1,WIDE2-1\"",
+        "\"text\":\"a\\\"b\\\\c\"", "\"alias\":\"AMS\"", "\"sf\":9", "\"duty\":0.0001"})
+    assert(snapshot.find(fragment) != std::string::npos);
+  for (const char* command : {
+      "set ab callsign \"CALL-x\"", "set ab callsign \"CALL-16\"", "set ab sf 13",
+      "set ab path \"TEST,,TEST\"", "set ab power 23", "set ab frequency nan",
+      "set ab wide 4", "set ab interval 9", "set ab node 1", "set ab text \"oops",
+      "set ab text \"a\\nb\"", "set ab password \"do-not-echo\""
+  }) {
+    const auto reply = ask(command);
+    assert(reply.find("@AXL ab {\"error\":") != std::string::npos);
+    assert(reply.find("do-not-echo") == std::string::npos);
+  }
+  assert(ask("set ab sf 7" + std::string(256, ' ')).find("line too long") != std::string::npos);
+  Preferences::failBegin = true;
+  assert(ask("set ab sf 7").find("write failed") != std::string::npos);
+  Preferences::failBegin = false;
+  assert(ask("export ff") == snapshot);
+  assert(ask("defaults 1").find("\"callsign\":\"N0CALL\"") != std::string::npos);
+  assert(ask("monitor 1").find("\"heard\":[]") != std::string::npos);
+  static tnc::Tnc restarted;
+  restarted.begin("N1LOC");
+  assert(consoleRequest(restarted,"config get ff") == snapshot);
+  Preferences::values.clear();
+  Serial.output.clear();
+}
+
 int main(int argc, char** argv) {
+  testConfigProtocol();
   testRadioModes();
   testModemTurnaround();
   std::cout << "Modem turnaround and KISS burst tests passed" << std::endl;

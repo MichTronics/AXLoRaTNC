@@ -4,6 +4,8 @@ AXLoRaTNC is a real AX.25 packet-radio TNC for ESP32 + LoRa. AX.25 Level 2 frame
 
 **[📖 Full documentation](https://michtronics.github.io/AXLoRaTNC/)  ·  [⚡ Web installer](https://michtronics.github.io/AXLoRaTNC/flash/)  ·  [📦 Releases](https://github.com/MichTronics/AXLoRaTNC/releases)**
 
+**[Open Node Manager](https://michtronics.github.io/AXLoRaTNC/manager/)** to configure and monitor a flashed node over USB. See the [setup and JSON protocol](website/guide/manager.md).
+
 ## Flash (easiest)
 
 Use the browser-based installer — no drivers or tools needed. Works in Chrome and Edge.

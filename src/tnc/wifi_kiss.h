@@ -10,7 +10,10 @@ class WifiKiss {
  public:
   void begin();
   void loop(bool allowClient);
-  void command(const char* args);
+  bool command(const char* args);
+  const char* ssid() const { return ssid_; }
+  const char* modeName() const;
+  bool hasPassword() const { return password_[0] != 0; }
   bool active() const { return clientActive_; }
   bool readFrame(ax25::KissFrame& frame);
   void sendFrame(const uint8_t* data, size_t len);

@@ -933,10 +933,17 @@ void Tnc::serviceSerial() {
     }
     if (b == 0x11) continue;
     if (b == 0x18) {
+      lineOverflow_ = false;
       linePos_ = 0;
       continue;
     }
     if (b == '\r' || b == '\n') {
+      if (lineOverflow_) {
+        lineOverflow_ = false;
+        linePos_ = 0;
+        Serial.println("line too long");
+        continue;
+      }
       if (linePos_ == 0) continue;
       line_[linePos_] = '\0';
       if (b == '\r' && strcasecmp(line_, "\x1b" "JHOST1") == 0) {
@@ -961,12 +968,15 @@ void Tnc::serviceSerial() {
     }
     if (linePos_ < sizeof(line_) - 1) {
       line_[linePos_++] = static_cast<char>(b);
+      // Manager requests may contain a Wi-Fi password.
+      if (linePos_ >= 7 && strncmp(line_, "config ", 7) == 0) continue;
 #if defined(AXLORA_VARIANT_STATION_G2)
       // Do not echo Wi-Fi credentials to the USB terminal.
       if (linePos_ < 5 || strncmp(line_, "wifi ", 5) != 0)
 #endif
       Serial.write(b);
     } else {
+      lineOverflow_ = true;
       Serial.write(static_cast<uint8_t>(0x07));
     }
   }
@@ -1095,6 +1105,12 @@ void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len) {
 // ---------------------------------------------------------------------------
 
 void Tnc::handleConsoleLine(char* line) {
+  if (strncmp(line, "config ", 7) == 0) {
+    const size_t length = strlen(line);
+    handleConfig(line + 7);
+    memset(line, 0, length);
+    return;
+  }
 #if defined(AXLORA_VARIANT_STATION_G2)
   if (strcmp(line, "wifi") == 0 || strncmp(line, "wifi ", 5) == 0) {
     wifiKiss_.command(line + (line[4] == ' ' ? 5 : 4));
@@ -1120,6 +1136,8 @@ void Tnc::handleConsoleLine(char* line) {
 
   if (strcmp(cmd, "help") == 0) {
     Serial.println("Commands: help, info, callsign, stats, bbs");
+    Serial.println("          config get|export|defaults|monitor [id]");
+    Serial.println("          config set|import <id> <field> <JSON value>");
     Serial.println("          mode [console|kiss|ded]");
     Serial.println("          baud, baud <kiss|ded> <rate>");
     Serial.println("          radio [freq|corr|sf|bw|cr|power|reset] [val]");
