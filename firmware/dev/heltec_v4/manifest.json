@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 Heltec WiFi LoRa 32 V4 OLED (S3R2, 868/915 MHz)",
-  "version": "dev-9d61d0f",
+  "version": "dev-d0fd7a2",
   "new_install_prompt_erase": true,
   "builds": [
     {

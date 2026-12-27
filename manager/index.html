@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090f1b" />
+    <title>Node Manager · AXLoRaTNC</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="manager.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="../"
+          ><svg
+            width="36"
+            height="36"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.3"
+            stroke-linecap="round"
+          >
+            <path
+              d="M7 5a15 15 0 0 0 0 20M29 5a15 15 0 0 1 0 20M11 9a9 9 0 0 0 0 12M25 9a9 9 0 0 1 0 12M12 32l6-17 6 17M15 27h6"
+            />
+            <circle cx="18" cy="15" r="2.5" fill="currentColor" /></svg
+          >AXLoRa<span>TNC</span></a
+        >
+        <nav>
+          <a href="../flash/" data-icon="flash">Flash</a>
+          <button id="configure" data-icon="sliders" class="selected">Configure</button>
+          <button id="monitor" data-icon="pulse">Monitor</button>
+        </nav>
+        <a href="../guide/manager.html" class="guide">Guide ↗</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="notice" role="status" hidden></div>
+      <section id="landing">
+        <div class="hero">
+          <div class="sky" aria-hidden="true"></div>
+          <div class="copy">
+            <div class="eyebrow"><i></i> AX.25 OVER LORA</div>
+            <h1>Node Manager</h1>
+            <p>Set up your radio, configure beacons and watch packets arrive live over USB.</p>
+            <div class="actions">
+              <button id="connect" class="primary" data-icon="usb">Connect node</button>
+              <button id="demo" data-icon="play">Try demo</button>
+            </div>
+            <small id="support">Use Chrome or Edge on desktop with a USB data cable.</small>
+          </div>
+        </div>
+        <div class="intro">
+          <div>
+            <b data-icon="usb">Connect via USB</b>
+            <p>Close the flasher and other serial tools. Select your node’s port when prompted.</p>
+          </div>
+          <div>
+            <b data-icon="sliders">Tune your setup</b>
+            <p>Read the current settings, review changes and back up your configuration as JSON.</p>
+          </div>
+          <div>
+            <b data-icon="pulse">Follow the traffic</b>
+            <p>See received packets, signal levels, recently heard stations and NET/ROM routes.</p>
+          </div>
+        </div>
+      </section>
+      <section id="workspace" hidden>
+        <div class="summary">
+          <div class="sky" aria-hidden="true"></div>
+          <div>
+            <span class="eyebrow"><i></i><span id="status"></span></span>
+            <h2 id="call"></h2>
+            <small id="board"></small>
+          </div>
+          <div id="metrics"></div>
+          <button id="disconnect" data-icon="exit">Disconnect</button>
+        </div>
+        <div id="warning" hidden>
+          Duty-cycle guard is off. Use only with a dummy load or in a shielded lab.
+        </div>
+        <div id="editor">
+          <aside>
+            <div id="tabs"></div>
+            <div class="tools">
+              <button id="refresh" data-icon="refresh">Read node</button>
+              <button id="export" data-icon="download">Export JSON</button>
+              <button id="import" data-icon="upload">Import JSON</button>
+              <input id="file" type="file" accept=".json,application/json" hidden />
+            </div>
+          </aside>
+          <article>
+            <form id="form"></form>
+            <div class="foot">
+              <small id="changes" aria-live="polite"></small>
+              <button id="undo">Discard</button>
+              <button id="save" class="primary" data-icon="check">Review changes</button>
+            </div>
+          </article>
+        </div>
+        <div id="live" hidden>
+          <article class="chart">
+            <div class="row">
+              <h3>Radio activity</h3>
+              <button id="pause">Pause</button>
+            </div>
+            <div id="stats"></div>
+            <svg
+              id="plot"
+              viewBox="0 0 900 96"
+              preserveAspectRatio="none"
+              role="img"
+              aria-label="Recent RSSI samples in dBm"
+            ></svg>
+            <small id="sample"></small>
+          </article>
+          <article>
+            <div id="views"></div>
+            <div id="output"></div>
+            <form id="terminal" hidden>
+              <input
+                id="command"
+                aria-label="Console command"
+                placeholder="Enter a command, e.g. info"
+                maxlength="240"
+                autocomplete="off"
+              />
+              <button class="primary">Send</button>
+            </form>
+          </article>
+        </div>
+      </section>
+      <footer>
+        <span data-icon="lock">Local USB connection · No cloud storage</span>
+        <a href="../flash/">Flash firmware →</a>
+      </footer>
+    </main>
+    <dialog id="review">
+      <h3>Review changes</h3>
+      <p id="reviewText"></p>
+      <div id="diff"></div>
+      <div class="actions">
+        <button id="cancel">Cancel</button
+        ><button id="apply" class="primary" data-icon="check">Save to node</button>
+      </div>
+    </dialog>
+  </body>
+</html>

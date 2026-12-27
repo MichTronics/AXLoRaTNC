@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 HTIT-WB32LAF Relay",
-  "version": "dev-9d61d0f",
+  "version": "dev-d0fd7a2",
   "new_install_prompt_erase": true,
   "builds": [
     {
