@@ -1,6 +1,6 @@
 {
   "name": "AXLoRaTNC \u2013 ESP32 DevKit V1 + EBYTE E22 (SX1262)",
-  "version": "dev-d0fd7a2",
+  "version": "dev-68e6960",
   "new_install_prompt_erase": true,
   "builds": [
     {

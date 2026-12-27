@@ -600,3 +600,5 @@ $('terminal').onsubmit = (e) => {
   changes()
   link.terminal(cmd).catch((e) => notice(e.message, true))
 }
+
+if (location.hash === '#monitor') show(true)
