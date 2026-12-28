@@ -13,12 +13,12 @@
 #include "radio/radio.h"
 #include "util/ringbuffer.h"
 #include "wifi_kiss.h"
-#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
-#include "ble_kiss.h"
-#endif
-
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR) && !defined(AXLORA_RELAY)
 #define AXLORA_RELAY
+#endif
+
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+#include "ble_kiss.h"
 #endif
 
 namespace axlora::tnc {

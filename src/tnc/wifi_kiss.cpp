@@ -4,10 +4,21 @@
 #include <Preferences.h>
 #include <errno.h>
 #include <lwip/sockets.h>
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+#include <esp_bt.h>
+#endif
 #include "util/log.h"
 
 namespace axlora::tnc {
 namespace {
+
+bool bluetoothControllerOff() {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  return esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE;
+#else
+  return true;
+#endif
+}
 
 bool enableKeepalive(WiFiClient& client) {
   const struct {
@@ -66,6 +77,10 @@ void WifiKiss::begin() {
 
 bool WifiKiss::start() {
   if (mode_ == Mode::Off) return true;
+  if (!bluetoothControllerOff()) {
+    LOG_ERR("Wi-Fi cannot start while Bluetooth is initialized; disable BLE and restart");
+    return false;
+  }
   if (ssid_[0] == '\0' ||
       (mode_ == Mode::AccessPoint && strlen(password_) < 8)) {
     LOG_ERR("Wi-Fi requires an SSID; AP mode also requires an 8-63 byte password");
@@ -270,6 +285,10 @@ bool WifiKiss::command(const char* args) {
   if (selected != Mode::Off &&
       (ssid_[0] == '\0' || (selected == Mode::AccessPoint && strlen(password_) < 8))) {
     Serial.println("ERROR: configure SSID and password first (AP requires a password)");
+    return false;
+  }
+  if (selected != Mode::Off && !bluetoothControllerOff()) {
+    Serial.println("ERROR: disable BLE and restart before enabling Wi-Fi");
     return false;
   }
   if (!saveMode(selected)) return false;

@@ -66,5 +66,6 @@ struct TestEsp {
   bool restarted = false;
   void restart() { restarted = true; }
   unsigned getFreeHeap() const { return 200000; }
+  unsigned getFreePsram() const { return 0; }
 };
 inline TestEsp ESP;

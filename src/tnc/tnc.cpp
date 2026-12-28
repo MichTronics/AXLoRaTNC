@@ -313,7 +313,7 @@ void Tnc::loop(bool radioReady) {
   }
 #endif
 #if defined(AXLORA_VARIANT_STATION_G2)
-  bool allowTcpClient = serialMode_ == SerialMode::Console;
+  bool allowTcpClient = serialMode_ == SerialMode::Console && !kissBleActive();
   for (const ChannelState& channel : channels_) {
     if (channel.link.state() != ax25::LinkState::Disconnected) allowTcpClient = false;
   }
@@ -797,15 +797,15 @@ void Tnc::serviceRadio() {
                    static_cast<unsigned>(frame.pid),
                    static_cast<unsigned>(frame.infoLen));
     }
-    const bool tcpOwnsReceive = kissTcpActive();
+    const bool networkOwnsReceive = kissTcpActive() || kissBleActive();
     if (
   #if !defined(AXLORA_RELAY)
         serialMode_ == SerialMode::Console ||
 #endif
-        serialMode_ == SerialMode::Kiss || tcpOwnsReceive) {
+        serialMode_ == SerialMode::Kiss || networkOwnsReceive) {
       emitKissData(rx.data, rx.len - 2);
     }
-    if (serialMode_ == SerialMode::Kiss || tcpOwnsReceive) return;
+    if (serialMode_ == SerialMode::Kiss || networkOwnsReceive) return;
     if (decoded) {
       // Detect APRS (UI, PID=0xF0) and log parsed content
       if (ax25::kind(frame.control) == ax25::FrameKind::U &&

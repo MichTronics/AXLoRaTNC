@@ -1706,6 +1706,32 @@ static void testBleTransmitEcho() {
   assert(complete && received.len == packet.len - 2);
   tnc::testBleActive = false;
 }
+
+static void testBleOwnsIncomingConnection() {
+  using Access = tnc::TncTestAccess;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  ax25::Frame frame{};
+  assert(ax25::parseAddress("N1SRC", frame.source));
+  assert(ax25::parseAddress("N1LOC", frame.destination));
+  frame.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(frame, packet.data, sizeof(packet.data), packet.len, true));
+
+  tnc::testBleActive = true;
+  tnc::testBleOutput.clear();
+  radio::testRadio.packets.push_back(packet);
+  Access::receive(station);
+  assert(!tnc::testBleOutput.empty());
+  assert(Access::link(station, 0).state() == ax25::LinkState::Disconnected);
+  assert(Access::depth(station) == 0);
+
+  tnc::testBleActive = false;
+  radio::testRadio.packets.push_back(packet);
+  Access::receive(station);
+  assert(Access::link(station, 0).state() == ax25::LinkState::Connected);
+}
 #endif
 
 static void testConfigProtocol() {
@@ -1756,6 +1782,7 @@ static void testConfigProtocol() {
 int main(int argc, char** argv) {
 #if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
   testBleTransmitEcho();
+  testBleOwnsIncomingConnection();
 #endif
   testConfigProtocol();
   testRadioModes();

@@ -75,6 +75,30 @@ error reply, so configure the host's PACLEN to prevent data loss.
 The KISS input buffer accepts at most 330 unescaped frame bytes, excluding the
 KISS command byte. Frames larger than that cannot be replaced with a warning.
 
+## Bluetooth Low Energy KISS
+
+The non-relay ESP32-S3 firmware builds include BLE KISS: Heltec V3/V4,
+HTIT-WB32LAF, T-Beam SUPREME, Station G2 and RAK3112. A GPNG Android BLE
+session has been tested on Heltec V4; the other boards still need hardware
+testing. BLE is disabled by default. From the USB console:
+
+```text
+ble on
+ble status
+ble passkey <six digits>
+```
+
+In GPNG Android, scan for the `AXLoRaTNC-` device, pair and connect. The factory
+passkey is `004750`; change this shared default. The passkey is not shown in
+status. Use `ble off` to disable BLE, or `ble bonds clear` to remove bonds.
+Relay firmware does not include BLE KISS. Original ESP32 DevKit V1, T-Beam and
+LilyGo T3 builds do not yet include it because the current BLE stack exceeds
+their available static RAM.
+
+On Station G2, use `wifi off` before `ble on`. To switch back to Wi-Fi, use
+`ble off`, restart the board, then enable Wi-Fi; the BLE controller remains
+initialized until reboot.
+
 ## Station G2: Wi-Fi KISS TCP
 
 Station G2 builds include a raw KISS TCP server on **port 8100**, for use with

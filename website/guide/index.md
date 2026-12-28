@@ -2,18 +2,22 @@
 
 ## Supported hardware
 
-| Board | MCU | Radio | Build env | Status |
-|---|---|---|---|---|
-| ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested |
-| Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ✅ tested |
-| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested |
-| Heltec WiFi LoRa 32 V3.2 | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested |
-| TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested |
-| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
-| LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
-| BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
-| RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ⚠ experimental; dummy-load TX tested |
-| [Seeed SenseCAP Solar](#install-on-sensecap-solar) | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental digipeater |
+| Board | MCU | Radio | Build env | Status | BLE support |
+|---|---|---|---|---|---|
+| ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested | Excluded: RAM limit |
+| Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ✅ tested | Included; BLE untested |
+| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested | Included; BLE tested |
+| Heltec WiFi LoRa 32 V3.2 | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested | Included; BLE untested |
+| TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested | Excluded: RAM limit |
+| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested | Excluded: RAM limit |
+| LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested | Included; BLE untested |
+| BQ Station G2 | ESP32-S3 | SX1262 | `station_g2` | ✅ tested | Included; BLE untested |
+| RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ⚠ experimental; dummy-load TX tested | Included; BLE untested |
+| [Seeed SenseCAP Solar](#install-on-sensecap-solar) | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental digipeater | Excluded: relay only |
+
+BLE KISS is off by default and excluded from all relay builds. The RAM limit
+refers to the current BLE stack's static memory use, not hardware capability.
+See [Bluetooth Low Energy KISS](/guide/kiss#bluetooth-low-energy-kiss).
 
 For the **Heltec V4 OLED**, select the 868/915 MHz ESP32-S3R2 board. The TFT and R8 models require different firmware.
 Build with `pio run -e heltec_v4` or `pio run -e heltec_v4_relay` and add `-t upload` to flash.

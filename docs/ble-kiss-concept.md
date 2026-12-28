@@ -1,10 +1,8 @@
 # BLE KISS concept: AXLoRaTNC, GPNG Android, and GPNG desktop
 
 Status: **v1 firmware and Android client implemented; hardware validation in
-progress**. A Heltec V4 test confirmed scanning, pairing and connecting from
-GPNG Android. A firmware fix for an observed outgoing KISS echo is in place;
-the fix, full bidirectional traffic, and the remaining hardware cases still
-need validation on hardware.
+progress**. A successful BLE session between GPNG Android and AXLoRaTNC on a
+Heltec V4 has been reported. Other hardware cases still need validation.
 
 This document is the shared starting point for three independent projects:
 
@@ -28,11 +26,9 @@ Meshtastic compatibility, or new AX.25 protocol is required. BLE connects the
 local client to the modem; LoRa still carries the over-the-air frames.
 
 Existing USB serial, KISS TCP, WA8DED, console, and radio behavior must remain
-unchanged when BLE is disabled. Start with Heltec V3 and V4, which currently
-declare `HAS_BLE = true`. That flag is only metadata: it does not implement a
-service or prove another board has a compatible BLE stack. Other boards,
-particularly the nRF52-based SenseCAP, need separate platform and resource
-validation before being advertised as supported.
+unchanged when BLE is disabled. `HAS_BLE` is hardware metadata: it does not
+implement a service or prove that a board's firmware has sufficient resources.
+SenseCAP Solar is currently a relay-only profile and does not provide BLE KISS.
 
 ## Shared design
 
@@ -134,20 +130,21 @@ not switch the USB console mode.
 
 ### Firmware availability and radio exclusivity
 
-The first supported boards are Heltec V3 and V4. `HAS_BLE` is metadata, not
-proof that a board's BLE stack, security, and resource budget are compatible.
-Other flagged variants, especially nRF52, need separate validation before
-they are advertised as supported. The BLE feature is compiled into only the
-V3/V4 firmware targets; its stack is not initialized unless BLE is enabled at
-runtime. Relay builds never initialize the BLE service.
+BLE KISS is compiled into the non-relay ESP32-S3 builds: Heltec V3 and V4,
+HTIT-WB32LAF, T-Beam SUPREME, Station G2 and RAK3112. Only Heltec V4 has been
+confirmed in a GPNG Android BLE session; the other boards need hardware
+validation. The original ESP32 DevKit V1, T-Beam and LilyGo T3 have BLE-capable
+hardware, but the current BLE stack exceeds their static RAM limit and is not
+enabled in their firmware. SenseCAP Solar is a relay-only profile and is
+excluded. `HAS_BLE` describes hardware capability, not implemented support.
+Relay builds exclude the BLE service. The stack is not initialized unless BLE
+is enabled at runtime.
 
 Wi-Fi and BLE must not be active together on a radio that cannot support
 coexistence. BLE startup fails while Wi-Fi is active; neither transport
-silently shuts down the other. The supported V3/V4 images currently have no
-Wi-Fi runtime transport. `ble off` disconnects the client and stops advertising
-but retains the initialized BLE controller/host until reboot, so switching to
-Wi-Fi requires a reboot and a Wi-Fi-enabled image. Any future image that
-exposes both controls must also reject Wi-Fi startup while BLE is enabled.
+silently shuts down the other. Station G2 has both BLE and Wi-Fi controls:
+turn Wi-Fi off before enabling BLE; after `ble off`, reboot before enabling
+Wi-Fi because the BLE controller/host remains initialized until reboot.
 
 When compiled in, BLE is runtime-disabled by default and can be enabled or
 disabled through the local console using `ble on`, `ble off`, and `ble status`.
@@ -284,13 +281,11 @@ station. nRF Connect was a diagnostic tool, not a customer prerequisite.
 ## AXLoRaTNC responsibilities
 
 **Starting points:** `src/tnc/tnc.cpp`, `src/tnc/tnc.h`,
-`src/tnc/wifi_kiss.cpp`, `src/ax25/ax25_kiss.*`, and the two Heltec variant
-configuration files. The existing TCP path and its exclusive ownership logic
-are useful prior art, not a drop-in BLE implementation. In particular,
-`handleKiss(..., bool fromTcp)` and output routing currently distinguish TCP
-from serial; extend transport identity and routing deliberately.
+`src/tnc/wifi_kiss.cpp`, `src/ax25/ax25_kiss.*`, and the ESP32-S3 variant
+configuration files. KISS transport identity distinguishes serial, TCP and
+BLE so each can route output and release ownership correctly.
 
-1. Implemented for the Heltec V3/V4 ESP32-S3 builds using ESP-IDF Bluedroid
+1. Implemented for the non-relay ESP32-S3 builds using ESP-IDF Bluedroid
    GATTS directly. BLE is off by default and the stack is not initialized
    while disabled; relay and unsupported builds exclude the BLE code.
 2. Provide serial-console configuration/status for enabling, disabling,
@@ -307,9 +302,8 @@ from serial; extend transport identity and routing deliberately.
    status/errors. A slow or disconnected client must not block LoRa service,
    transmit timing, or other existing TNC modes.
 6. Measure firmware size, free heap, queue high-water marks, and power with
-   BLE off, advertising, and connected. Test real Heltec V3 and V4 hardware
-   under radio traffic. Assess Wi-Fi/BLE coexistence on Station G2 separately;
-   do not assume coexistence or port the Wi-Fi-only code unchanged.
+   BLE off, advertising, and connected. Test every newly enabled board under
+   radio traffic, including Station G2 Wi-Fi/BLE switching.
 
 ## GPNG Android responsibilities: first client
 
@@ -413,18 +407,20 @@ from serial; extend transport identity and routing deliberately.
 
 - Contract approval is complete. Any wire-format changes require a versioned
   revision before client implementations depend on them.
-- Builds confirm the ESP-IDF Bluedroid GATTS implementation compiles for V3/V4;
-  V4 scanning, pairing and connecting were confirmed with GPNG Android.
+- Builds confirm the ESP-IDF Bluedroid GATTS implementation compiles for ESP32-S3;
+  a V4 BLE session was confirmed with GPNG Android.
   Validate bidirectional traffic, ATT queue-full rejection, indication and
   credit behavior on actual boards and client operating systems.
+- Support for original ESP32 boards remains blocked by static RAM overflow
+  with the current Bluetooth stack. Preserve the existing non-BLE builds
+  until a memory-safe implementation is built and validated on hardware.
 - Hardware-retest the BLE TX echo fix: successful radio transmission no longer
   sends the console KISS echo to BLE. The client's own TX monitor is separate.
 - Measure flash, heap, queue high-water marks, and power with BLE off,
   advertising, and connected. The console reports current queue use and free
   heap; high-water and power measurements remain to be collected.
-- Runtime Wi-Fi/BLE switching is not implemented in the supported images.
-  `ble off` retains the initialized stack until reboot; any future image
-  exposing both transports must enforce mutual exclusion in both directions.
+- Station G2 enforces Wi-Fi/BLE mutual exclusion in both directions.
+  `ble off` retains the initialized stack until reboot.
 - Console enable/disable takes effect immediately, while freeing the BLE
   controller/host resources requires reboot. Passkey changes while enabled
   clear existing bonds; after a reboot with BLE disabled, temporarily enable

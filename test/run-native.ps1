@@ -44,6 +44,15 @@ $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   '/I"' + (Join-Path $root 'test\native_ble') + '" ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') + ' "' +
   (Join-Path $root 'test\test_ble_kiss_stub.cpp') + '" /Fe:ble-routing-tests.exe && ble-routing-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_STATION_G2 /DAXLORA_BLE_KISS ' +
+  '/I"' + (Join-Path $root 'test\native_ble') + '" ' +
+  '/I"' + (Join-Path $root 'test\native') + '" ' +
+  '/I"' + (Join-Path $root 'src') + '" ' +
+  '/I"' + (Join-Path $root 'include') + '" ' +
+  '/I"' + (Join-Path $root 'variants\station_g2') + '" ' +
+  '"' + (Join-Path $root 'test\test_wifi_ble.cpp') + '" "' +
+  (Join-Path $root 'src\tnc\wifi_kiss.cpp') + '" "' +
+  (Join-Path $root 'src\ax25\ax25_kiss.cpp') + '" /Fe:wifi-ble-tests.exe && wifi-ble-tests.exe' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_RELAY ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:esp32-relay-tests.exe && esp32-relay-tests.exe' +
