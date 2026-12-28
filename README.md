@@ -22,7 +22,8 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 | LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
 | LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
 | BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
-| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental; USB flashing verified |
+| RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ✅ tested |
+| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ✅ tested |
 
 The Seeed SenseCAP Solar firmware is intended for standalone digipeating, not as a host modem.
 
@@ -69,6 +70,35 @@ for GPNG setup and USB/TCP ownership. Keep port 8100 on a trusted network:
 KISS TCP has no authentication and permits RF transmission.
 
 This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or MeshCore packet protocol. Radio peers must use compatible AXLoRaTNC framing and radio settings.
+
+### RAK3112
+
+Build with `pio run -e rak3112` or `pio run -e rak3112_relay` for the standalone
+digipeater. Upload with `pio run -e rak3112 -t upload --upload-port COM13`
+(replace COM13 with the device's port). PlatformIO uses the ESP ROM bootloader
+without the esptool stub because the stub lost communication on the tested
+board. Browser flashing has not been tested.
+
+The TNC booted, initialized the radio, responded to KISS and WA8DED commands,
+and reported a successful transmission into a dummy load. RF reception,
+transmitted power and the relay build have not been verified on hardware.
+This experimental variant uses native USB serial at 115200 baud;
+the module's radio wiring, DIO2 RF switch and 1.8 V TCXO follow
+[Meshtastic's RAK3112 configuration](https://github.com/meshtastic/firmware/blob/develop/variants/esp32s3/rak3312/variant.h).
+GPIO46 drives the TX indicator (the green LED on compatible WisBlock
+baseboards); it was visually verified on a RAK19007. In console mode,
+`environment` reads a RAK1906 BME680 on demand. `rtc` reads a RAK12002 RTC;
+set its UTC time with `rtc set YYYY-MM-DD HH:MM:SS`. At startup, the RAK19007's
+switched 3.3 V rail on GPIO14 is enabled and the RTC is configured to charge its
+supercapacitor and switch to backup power. This also powers other modules on the
+rail. Allow the capacitor time to charge. After at least 15 minutes of
+charging, the clock retained its time through a 30-second complete power loss
+on the tested RAK12002. Longer backup duration has not been verified. Gas
+resistance is a raw measurement, not an air-quality index.
+Display, RX LED, GPS and battery monitoring are disabled. Battery protection
+and low-power sleep are not implemented.
+The default radio settings are 869.4625 MHz, 62.5 kHz, SF7, CR 4/5 and 10 dBm;
+verify the module's frequency band and local regulations before transmitting.
 
 ### SenseCAP Solar
 

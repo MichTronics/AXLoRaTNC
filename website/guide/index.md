@@ -12,6 +12,7 @@
 | LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
 | LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
 | BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
+| RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ⚠ experimental; dummy-load TX tested |
 | [Seeed SenseCAP Solar](#install-on-sensecap-solar) | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental digipeater |
 
 For the **Heltec V4 OLED**, select the 868/915 MHz ESP32-S3R2 board. The TFT and R8 models require different firmware.
@@ -20,6 +21,25 @@ Open the USB console at 115200 baud and use `radio` to check the settings.
 The default frequency is 869.4625 MHz. The displayed power is the SX1262 drive level (default 10 dBm) before amplification.
 
 For Station G2, `radio power` is the SX1262 drive level, **not** the amplified output. The 7 dBm default produces approximately 27 dBm at 915 MHz or 28 dBm at 868 MHz; output can reach several watts. Check the [manufacturer's measurements](https://wiki.bqvoy.com/en/meshtastic/station-g2), use a suitable load and comply with local frequency, power and duty-cycle limits. The radio defaults are 869.4625 MHz, 62.5 kHz bandwidth, SF7 and coding rate 4/5. Saved settings take precedence; `radio reset` restores all radio defaults. This firmware uses AXLoRaTNC AX.25-over-LoRa framing, not MeshCore's radio protocol.
+
+RAK3112 builds are `rak3112` and `rak3112_relay`. The experimental variant
+uses native USB serial at 115200 baud and defaults to 869.4625 MHz and 10 dBm.
+Confirm the module band and local radio limits before transmitting. GPIO46
+drives the TX indicator (the green LED on compatible WisBlock baseboards);
+it was visually verified on a RAK19007.
+In console mode, `environment` reads a RAK1906 BME680 on demand, while
+`rtc` reads a RAK12002 clock and `rtc set YYYY-MM-DD HH:MM:SS` sets it in UTC.
+At startup the RAK19007's switched 3.3 V rail on GPIO14 is enabled, powering
+other modules on that rail too. The RTC is configured to charge its
+supercapacitor and switch to backup power; allow time for charging. After
+at least 15 minutes of charging, the tested RAK12002 retained its time
+through a 30-second complete power loss. Longer backup duration has not been
+verified. Gas resistance is a raw measurement, not an air-quality index.
+Display, RX LED, GPS, battery monitoring, battery protection and low-power
+sleep are not implemented for this variant. The TNC reported a successful dummy-load
+transmission; RF reception, transmitted power and relay operation have not
+been verified. Browser flashing is untested; PlatformIO upload uses the ROM
+bootloader because the esptool stub lost communication on the tested board.
 
 ---
 

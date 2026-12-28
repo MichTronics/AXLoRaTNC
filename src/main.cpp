@@ -6,6 +6,9 @@
 #include "util/log.h"
 #include "util/timer.h"
 #include "variant/sensecap_solar_power.h"
+#if defined(AXLORA_VARIANT_RAK3112)
+#include "variant/rak3112_sensors.h"
+#endif
 
 void serviceLoop();
 
@@ -70,6 +73,11 @@ void setup() {
   tnc.begin(axlora::variant::DEFAULT_CALLSIGN);
   LOG_INFO("boot AXLoRaTNC");
 
+#if defined(AXLORA_VARIANT_RAK3112)
+  if (axlora::variant::wisblock::configureClockBackup() != axlora::variant::wisblock::Result::Ok) {
+    LOG_WARN("RAK12002 RTC unavailable or backup configuration failed");
+  }
+#endif
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   if (!tnc.settingsReady()) {
     batteryProtectionVerified = false;

@@ -22,6 +22,21 @@ $setup = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   '" && cl /nologo /std:c++17 /EHsc /W3 ' + ($includes -join ' ') +
   ' "' + (Join-Path $root 'test\test_duty_window.cpp') + '" /Fe:duty-tests.exe && duty-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /DAXLORA_VARIANT_RAK3112 ' +
+  ($includes -join ' ') + ' "' + (Join-Path $root 'test\test_rak3112_datetime.cpp') +
+  '" "' + (Join-Path $root 'src\variant\rak3112_datetime.cpp') +
+  '" /Fe:rak3112-datetime-tests.exe && rak3112-datetime-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /DAXLORA_VARIANT_RAK3112 ' +
+  '/I"' + (Join-Path $root 'test\native_rak3112') + '" ' +
+  '/I"' + (Join-Path $root 'test\native') + '" ' +
+  '/I"' + (Join-Path $root 'src') + '" ' +
+  '/I"' + (Join-Path $root 'variants\rak3112') + '" ' +
+  '"' + (Join-Path $root 'test\test_rak3112_backup.cpp') + '" ' +
+  '"' + (Join-Path $root 'src\variant\rak3112_sensors.cpp') + '" ' +
+  '"' + (Join-Path $root 'src\variant\rak3112_datetime.cpp') +
+  '" /Fe:rak3112-backup-tests.exe && rak3112-backup-tests.exe success' +
+  ' && rak3112-backup-tests.exe already && rak3112-backup-tests.exe write-failure' +
+  ' && rak3112-backup-tests.exe absent && rak3112-backup-tests.exe busy' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:wa8ded-tests.exe && wa8ded-tests.exe' +

@@ -19,6 +19,9 @@
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
 #include "variant/sensecap_solar_power.h"
 #endif
+#if defined(AXLORA_VARIANT_RAK3112)
+#include "variant/rak3112_sensors.h"
+#endif
 
 #ifndef AXLORATNC_TRACE_LINFBB
 #define AXLORATNC_TRACE_LINFBB 0
@@ -287,6 +290,25 @@ void Tnc::loop(bool radioReady) {
   pollRawTx(radioReady);
   serviceHeldKiss();
   serviceSerial();
+#if defined(AXLORA_VARIANT_RAK3112)
+  variant::wisblock::Environment environment{};
+  const auto sensorResult = variant::wisblock::pollEnvironment(environment);
+  if (serialMode_ == SerialMode::Console) {
+    if (sensorResult == variant::wisblock::Result::Ok) {
+      Serial.printf("environment temperature=%.2f C humidity=%.2f %% pressure=%.2f hPa",
+                    static_cast<double>(environment.temperatureC),
+                    static_cast<double>(environment.humidityPercent),
+                    static_cast<double>(environment.pressureHpa));
+      if (environment.gasOhms != 0) {
+        Serial.printf(" gas=%lu ohm\n", static_cast<unsigned long>(environment.gasOhms));
+      } else {
+        Serial.println(" gas=unavailable");
+      }
+    } else if (sensorResult == variant::wisblock::Result::IoError) {
+      Serial.println("environment: sensor read failed");
+    }
+  }
+#endif
 #if defined(AXLORA_VARIANT_STATION_G2)
   bool allowTcpClient = serialMode_ == SerialMode::Console;
   for (const ChannelState& channel : channels_) {
@@ -973,6 +995,7 @@ void Tnc::serviceSerial() {
 }
 
 void Tnc::handleKiss(const ax25::KissFrame& frame, bool fromTcp) {
+  // TODO: Expose the WisBlock sensor API through a versioned KISS extension.
   // TAPR KISS "Return" (C0 FF C0): leave KISS for the command console.
   if (frame.port == 0x0F && static_cast<uint8_t>(frame.command) == 0x0F) {
 #if defined(AXLORA_VARIANT_STATION_G2)
@@ -1139,6 +1162,9 @@ void Tnc::handleConsoleLine(char* line) {
 #endif
     Serial.println("          node [on|off|alias|ident|interval|broadcast]");
     Serial.println("          nodes, routes");
+#if defined(AXLORA_VARIANT_RAK3112)
+    Serial.println("          environment, rtc [set YYYY-MM-DD HH:MM:SS] (UTC)");
+#endif
     Serial.println("          KISS ON (enter KISS; binary C0 FF C0 returns to console)");
 #if defined(AXLORA_VARIANT_STATION_G2)
     Serial.println("          wifi [status|off|sta|ap|ssid <name>|password <value>|password clear]");
@@ -1147,6 +1173,45 @@ void Tnc::handleConsoleLine(char* line) {
   } else if (strcmp(cmd, "info") == 0) {
     printInfo();
 
+#if defined(AXLORA_VARIANT_RAK3112)
+  } else if (strcmp(cmd, "environment") == 0) {
+    if (strtok(nullptr, " ") != nullptr) {
+      Serial.println("usage: environment");
+    } else {
+      const auto result = variant::wisblock::startEnvironment();
+      if (result == variant::wisblock::Result::Pending) Serial.println("environment: reading");
+      else if (result == variant::wisblock::Result::Busy) Serial.println("environment: already reading");
+      else Serial.println("environment: sensor unavailable");
+    }
+
+  } else if (strcmp(cmd, "rtc") == 0) {
+    const char* action = strtok(nullptr, " ");
+    variant::wisblock::DateTime time{};
+    if (action == nullptr) {
+      const auto result = variant::wisblock::readClock(time);
+      if (result == variant::wisblock::Result::Ok) {
+        Serial.printf("rtc=%04u-%02u-%02u %02u:%02u:%02u UTC\n",
+                      time.year, time.month, time.day, time.hour, time.minute, time.second);
+      } else if (result == variant::wisblock::Result::Unset) {
+        Serial.println("rtc: time not set");
+      } else if (result == variant::wisblock::Result::Invalid) {
+        Serial.println("rtc: invalid stored time");
+      } else {
+        Serial.println("rtc: unavailable");
+      }
+    } else if (strcmp(action, "set") == 0) {
+      const char* text = skipSpaces(strtok(nullptr, ""));
+      if (!variant::wisblock::parseDateTime(text, time)) {
+        Serial.println("usage: rtc set YYYY-MM-DD HH:MM:SS (UTC, years 2000-2099)");
+      } else if (variant::wisblock::setClock(time) == variant::wisblock::Result::Ok) {
+        Serial.println("rtc: time set");
+      } else {
+        Serial.println("rtc: setting time failed");
+      }
+    } else {
+      Serial.println("usage: rtc [set YYYY-MM-DD HH:MM:SS] (UTC)");
+    }
+#endif
   #if defined(AXLORA_RELAY)
   } else if (strcmp(cmd, "manager") == 0) {
     const char* value = skipSpaces(strtok(nullptr, ""));
@@ -1331,7 +1396,7 @@ void Tnc::handleConsoleLine(char* line) {
       }
     } else if (strcmp(sub, "power") == 0 || strcmp(sub, "pwr") == 0) {
       char* val = strtok(nullptr, " ");
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
       char* end = nullptr;
       const long power = val ? strtol(val, &end, 10) : 0;
       if (!val || end == val || *end != '\0' || power < -9 || power > variant::MAX_TX_POWER_DBM) {
@@ -4011,7 +4076,7 @@ void Tnc::loadSettings() {
     baudDed_  = readSerialBaud(prefs, "baud_ded");
     prefs.end();
   }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
   if (radioConfig_.powerDbm < -9 || radioConfig_.powerDbm > variant::MAX_TX_POWER_DBM) {
     LOG_WARN("saved radio power outside board limits; using default");
     radioConfig_.powerDbm = variant::DEFAULT_TX_POWER_DBM;
