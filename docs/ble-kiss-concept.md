@@ -1,6 +1,9 @@
 # BLE KISS concept: AXLoRaTNC, GPNG Android, and GPNG desktop
 
-Status: **proposal, not implemented or a finalized wire specification**.
+Status: **v1 wire contract approved; firmware implementation in progress**.
+An initial Heltec V4 test confirmed BLE discovery and bonding using a
+diagnostic app. GPNG integration, KISS traffic, and other hardware tests
+remain unvalidated.
 
 This document is the shared starting point for three independent projects:
 
@@ -16,10 +19,12 @@ multiple projects.
 
 ## Goal and scope
 
-Allow GPNG to select a previously paired AXLoRaTNC and exchange standard KISS
-data over Bluetooth Low Energy (BLE). No virtual COM port, Bluetooth Classic
-SPP, Meshtastic compatibility, or new AX.25 protocol is required. BLE connects
-the local client to the modem; LoRa still carries the over-the-air frames.
+Allow GPNG to discover, pair with, and select an AXLoRaTNC and exchange
+standard KISS data over Bluetooth Low Energy (BLE). Customers must not need a
+separate diagnostic app or depend on the operating system's general Bluetooth
+settings showing the station. No virtual COM port, Bluetooth Classic SPP,
+Meshtastic compatibility, or new AX.25 protocol is required. BLE connects the
+local client to the modem; LoRa still carries the over-the-air frames.
 
 Existing USB serial, KISS TCP, WA8DED, console, and radio behavior must remain
 unchanged when BLE is disabled. Start with Heltec V3 and V4, which currently
@@ -46,25 +51,121 @@ The existing firmware codec is in `src/ax25/ax25_kiss.h`; both GPNG copies
 have a KISS driver in `src/tnc/drivers/kiss.rs`. KISS data contains AX.25
 frames without the radio FCS, as for the existing KISS transports.
 
-### Proposed BLE service
+### v1 wire contract
 
-Use an AXLoRaTNC-specific 128-bit service UUID and two characteristics:
+The repository owner approved these values for the first firmware
+implementation. Clients must use this contract. Hardware tests may still
+identify issues that require a versioned revision.
 
-| Endpoint | Direction | Proposed operation | Purpose |
+| Attribute | UUID |
+| --- | --- |
+| Service | `32f23e89-7035-4f7d-997d-749cb23a3991` |
+| KISS input | `37906c37-0a3e-480e-9088-71d1a92ec5cf` |
+| KISS output | `dd318e5b-9c5b-4703-9f8e-05b82a6d1d0c` |
+| Control/status | `c38a09ec-5907-4f6b-9ce6-ff985a0b25c0` |
+
+Control values are exactly 8 bytes. Multi-byte integers are unsigned
+little-endian; reserved bytes must be zero.
+
+| Message | Direction | Bytes |
+| --- | --- | --- |
+| `HELLO` | client write | `[1, 0x01, initial_credit_lo, initial_credit_hi, 0, 0, 0, 0]` |
+| `CREDIT` | client write | `[1, 0x02, added_credit_lo, added_credit_hi, 0, 0, 0, 0]` |
+| `STATUS` | TNC indicate/read | `[1, 0x81, rx_free_lo, rx_free_hi, state, reason, 0, 0]` |
+| `ERROR` | TNC indicate/read | `[1, 0x82, code, 0, 0, 0, 0, 0]` |
+
+`ERROR.code` is `1=unsupported protocol version` or
+`3=outgoing queue overflow`.
+
+Examples (hex bytes): `HELLO` with 4096 bytes of initial credit is
+`01 01 00 10 00 00 00 00`; `CREDIT` with 32 bytes is
+`01 02 20 00 00 00 00 00`.
+
+The initial and added credits describe free space in the client's
+TNC-to-client byte queue. The client grants credit only after consuming bytes
+from its KISS stream. The TNC decrements credit by each output indication's
+payload length; an indication confirmation does not replenish application
+capacity. Outstanding credit is capped at 4096 bytes.
+
+`STATUS.state` is `0=idle`, `1=ready/owned`, or `2=busy`.
+`STATUS.reason` is `0=none`, `1=another host owns the modem`,
+`2=local AX.25 session active`, `3=Wi-Fi active`, or
+`4=unsupported protocol version`. After service discovery, security, and
+output and control indication subscriptions, the client writes `HELLO`.
+Each new BLE connection starts at `STATUS=idle`; this only means KISS
+ownership has not been granted and must not be presented as ready.
+The TNC validates version 1 and the initial credit, then atomically reserves
+modem ownership only if no serial/TCP KISS host or disallowed local session
+is active. `STATUS=ready` allows KISS input; `STATUS=busy` does not reserve
+ownership. An unsupported version returns `ERROR.code=1`, then
+`STATUS=busy, reason=4`, and disconnects.
+
+Each KISS input write is accepted only if its entire value can be queued. If
+the bounded RX queue has no room, the server rejects the ATT write with
+`Insufficient Resources`; it must not acknowledge bytes it cannot retain.
+Writes and indications are arbitrary stream chunks, not KISS-frame
+boundaries. Chunk to the negotiated ATT MTU minus 3 bytes (20 bytes at the
+default MTU of 23). The TNC sends at most one indication at a time.
+
+TNC RX and TX byte queues are each capped at 4096 bytes. If the TX
+queue overflows despite client credits, the TNC reports an error when possible
+and closes the BLE link rather than silently dropping bytes. Disconnect
+resets both queues and the per-link KISS decoder, releases ownership, and
+does not replay ambiguous writes. The TNC allows up to 120 seconds after
+connecting for authentication and bonding, including a passkey prompt. After
+authentication, the client must complete `HELLO` within 5 seconds; BLE link
+supervision handles peer loss afterward.
+The firmware accepts one BLE connection at a time. An additional central is
+disconnected; it is not given the identity of the connected client. If a
+connected client sends `HELLO` while another transport or local AX.25 session
+blocks ownership, the TNC indicates `STATUS=busy` and then disconnects.
+
+KISS Return (`C0 FF C0`) closes and releases only the BLE transport. It must
+not switch the USB console mode.
+
+### Firmware availability and radio exclusivity
+
+The first supported boards are Heltec V3 and V4. `HAS_BLE` is metadata, not
+proof that a board's BLE stack, security, and resource budget are compatible.
+Other flagged variants, especially nRF52, need separate validation before
+they are advertised as supported. The BLE feature is compiled into only the
+V3/V4 firmware targets; its stack is not initialized unless BLE is enabled at
+runtime. Relay builds never initialize the BLE service.
+
+Wi-Fi and BLE must not be active together on a radio that cannot support
+coexistence. BLE startup fails while Wi-Fi is active; neither transport
+silently shuts down the other. The supported V3/V4 images currently have no
+Wi-Fi runtime transport. `ble off` disconnects the client and stops advertising
+but retains the initialized BLE controller/host until reboot, so switching to
+Wi-Fi requires a reboot and a Wi-Fi-enabled image. Any future image that
+exposes both controls must also reject Wi-Fi startup while BLE is enabled.
+
+When compiled in, BLE is runtime-disabled by default and can be enabled or
+disabled through the local console using `ble on`, `ble off`, and `ble status`.
+The fixed 4 KiB input and output queues remain allocated even when BLE is
+disabled; only the Bluetooth stack initialization is skipped. The factory
+passkey is `004750`, a six-digit passkey and weak shared default. Change it with
+`ble passkey <six digits>`; `ble bonds clear` removes existing bonds. Changing
+the passkey while BLE is running clears old bonds and requires pairing again.
+Do not print the passkey in normal status or logs.
+
+### BLE service
+
+Use an AXLoRaTNC-specific 128-bit service UUID and three characteristics:
+
+| Endpoint | Direction | Operation | Purpose |
 | --- | --- | --- | --- |
-| KISS input | client to TNC | write with response | Ordered chunks of KISS bytes |
-| KISS output | TNC to client | indicate | Ordered chunks of KISS bytes |
+| KISS input | client to TNC | write with response | Ordered chunks accepted into the bounded TNC RX byte queue |
+| KISS output | TNC to client | indicate | Ordered chunks gated by client-granted byte credits |
+| Control/status | both | read, write with response, indicate | Version, ownership state, and output-capacity grants |
 
 These are a **custom** service, not Nordic UART Service or Meshtastic's
-service. Generate and publish stable UUIDs and the precise characteristic
-permissions in this document when the v1 contract is approved; do not have
-the projects choose them independently. A version/capability or status
-characteristic may be needed for ownership and flow control; define its exact
-format and behavior before implementation rather than assuming it exists.
-Clients must reject an incompatible service or protocol version explicitly.
+service. These UUIDs and message formats are the approved v1 contract; all
+projects must use the same values. Clients must reject an incompatible
+service or protocol version explicitly.
 
 The client discovers the service, verifies its contract and security, enables
-output indications, and only then considers KISS ready. Serialize GATT
+output and control indications, and only then writes `HELLO`. Serialize GATT
 operations as required by the client stack. Chunk based on the actual
 negotiated MTU and each platform's operation limits, not a hardcoded large
 size. Support the default small MTU; a larger MTU is an optimization.
@@ -81,20 +182,17 @@ with radio delivery.
   Station G2's existing TCP KISS must not simultaneously control the radio.
   Preserve the existing restrictions on active local AX.25 sessions.
 - A BLE connection is not necessarily ownership: reserve ownership atomically
-  only when the transport is ready. Refuse a busy request explicitly, and
-  release ownership on disconnect, failure, or timeout. Define a concrete
-  ready/busy handshake and its timeout before freezing v1.
+  only when the transport is ready. The agreed ready/busy status and
+  post-authentication 5-second handshake timeout govern this transition.
 - Never silently drop, duplicate, or reorder accepted KISS bytes. Bound both
   directions' queues and process BLE callbacks without blocking the radio loop.
-  Define how the peripheral rejects or delays a write **before** its bytes
-  are acknowledged when its RX queue is full. Verify that the chosen BLE
-  stack can actually implement the chosen response semantics.
-- For TNC-to-client traffic, define receiver-capacity signaling or another
-  bounded end-to-end backpressure mechanism; indication confirmation by
-  itself is not sufficient. If the agreed capacity contract cannot be
-  maintained, close the connection and report an explicit overflow/error
-  rather than silently dropping data. Do not claim losslessness across a
-  disconnect.
+  The contract requires rejecting a write before acknowledgment when the RX
+  queue is full, and uses client-granted credits for TNC-to-client traffic.
+  The firmware uses ESP-IDF Bluedroid GATTS directly to implement those
+  semantics; hardware validation remains required.
+- If the bounded capacity contract cannot be maintained, close the
+  connection and report an explicit overflow/error rather than silently
+  dropping data. Do not claim losslessness across a disconnect.
 - A successful KISS input acceptance is not permission to discard it later:
   integrate with the TNC's existing held-frame and radio queue behavior.
   Handle oversized and malformed frames consistently with existing KISS.
@@ -102,30 +200,23 @@ with radio delivery.
   queues, release ownership, report the transport loss, and let the existing
   session layer handle recovery. Do not replay ambiguous writes automatically:
   the last one may already have reached the TNC.
-- Decide and document the BLE interpretation of KISS Return (`C0 FF C0`):
-  it must close or release **only the BLE transport**, not accidentally switch
+- The agreed KISS Return behavior closes **only the BLE transport**, not
   the USB console mode. TCP already has separate handling for this.
-
-The exact handshake, capacity units, initial credits, acknowledgements,
-maximum queue sizes, and timeout/error behavior remain **design decisions to
-resolve and test before implementation**. If the selected stack cannot expose
-the necessary rejection or flow-control behavior, revise the contract for all
-three projects rather than introducing a success-shaped fallback.
 
 ## Pairing and security
 
-- User workflow: enable BLE on the TNC, pair using the operating system where
-  supported, then select that bonded device in GPNG. Some operating systems
-  initiate or complete pairing only when the application accesses a protected
-  GATT endpoint; handle that prompt and report failures. Pairing alone does
-  not mean the KISS service is connected or ready.
-- The requested initial default is `004750`: BLE passkeys are six decimal
-  digits, and `47 50` are the ASCII hex values for `G` and `P`. Treat it as
-  a passkey, not a four-byte string or hexadecimal integer.
-- A known, shared default is **weak**: anyone who knows it may be able to
-  pair and transmit through the modem. Make the passkey changeable; prefer a
-  unique, randomly generated passkey where the board's display or another
-  secure provisioning path permits. Avoid hardcoding an unchangeable secret.
+- User workflow: enable BLE on the TNC, choose **Add/scan BLE station** in
+  GPNG, select the station, and complete the operating system's pairing prompt.
+  GPNG then validates the service and completes the KISS handshake. Also let
+  users select an already bonded station. Some operating systems initiate or
+  complete pairing only when the application accesses a protected GATT
+  endpoint; handle that prompt and report failures. Pairing alone does not mean
+  the KISS service is connected or ready.
+- The initial default is `004750`: BLE passkeys are six decimal
+  digits. Treat it as a passkey, not a four-byte string or hexadecimal
+  integer. It is intentionally easy to provision on boards without a screen,
+  but anyone who knows it may be able to pair and transmit through the modem;
+  users should change it where practical.
 - Require the intended authenticated, encrypted, bonded connection for KISS
   access. Check the stack's I/O capabilities and actual pairing method on
   each board and OS: a displayed or configured PIN alone does not guarantee
@@ -138,6 +229,49 @@ three projects rather than introducing a success-shaped fallback.
   Store a platform-supported device identity, show enough detail to resolve
   duplicates, and require reselection if identity is ambiguous.
 
+### Paired, connected, and active station states
+
+Treat these as separate states in the GPNG picker and connection UI:
+
+1. **Paired/bonded:** the operating system has stored BLE keys. This says
+   nothing about whether the station is powered, nearby, advertising, or
+   connected. Keep it in the paired-station list as offline when it cannot be
+   reached; do not remove its selection just because a connection dropped.
+2. **Connecting/pairing:** the app is opening a GATT link and may trigger the
+   OS pairing prompt. Show pairing/authentication errors distinctly from
+   unavailable devices and permission failures.
+3. **Connected, not ready:** GATT is connected and the agreed service/security
+   checks succeeded, but ownership has not been granted. Subscribe to both
+   indication characteristics, send `HELLO`, and wait. `STATUS=idle` is not
+   ready.
+4. **Ready/active:** only `STATUS.state=1` means this GPNG connection owns the
+   KISS transport and may exchange KISS bytes. Show this as the active station.
+5. **Busy:** `STATUS.state=2` is a failed ownership attempt, not an active
+   session. Show the reason, then expect the firmware to disconnect. The
+   firmware reports a reason, not the identity of the competing host.
+6. **Disconnected:** clear active/ready state, fail outstanding operations,
+   discard partial KISS framing, and preserve the OS bond and selected station.
+   Never replay writes whose delivery became ambiguous.
+
+Use the platform's stable device identity for saved selection, not the
+advertised name or BLE address alone. The firmware advertises
+`AXLoRaTNC-XXXX` in its initial advertisement, where `XXXX` is the final two
+bytes of the Bluetooth MAC in uppercase hexadecimal; `ble status` shows the
+name. It advertises the agreed service UUID in the scan response. The suffix
+makes nearby boards easier to distinguish but can collide and is not a
+guaranteed unique identity. A passive scan may not see the service UUID, so
+validate the service after connecting. Distinguish the saved paired station
+from the app's one live GATT connection in the UI. A busy response does not
+reveal which other host owns the modem. If a bond is stale, offer recovery guidance to
+remove the OS bond and clear the TNC bond locally (`ble bonds clear`); GPNG
+must not store or transmit a passkey outside the OS pairing flow.
+
+On the initial Heltec V4 test, a Samsung tablet and phone did not show the
+station in their general Bluetooth settings scans, but the tablet discovered
+and bonded with it using nRF Connect. This confirms BLE discovery and bonding
+on that combination; it does not establish why the settings scans omitted the
+station. nRF Connect was a diagnostic tool, not a customer prerequisite.
+
 ## AXLoRaTNC responsibilities
 
 **Starting points:** `src/tnc/tnc.cpp`, `src/tnc/tnc.h`,
@@ -147,10 +281,9 @@ are useful prior art, not a drop-in BLE implementation. In particular,
 `handleKiss(..., bool fromTcp)` and output routing currently distinguish TCP
 from serial; extend transport identity and routing deliberately.
 
-1. Add an optional BLE peripheral for the supported ESP32-S3 builds using a
-   suitable supported BLE stack. Keep it off by default and avoid BLE stack
-   initialization when disabled; use a build option if needed to avoid code
-   and memory cost on unsupported builds.
+1. Implemented for the Heltec V3/V4 ESP32-S3 builds using ESP-IDF Bluedroid
+   GATTS directly. BLE is off by default and the stack is not initialized
+   while disabled; relay and unsupported builds exclude the BLE code.
 2. Provide serial-console configuration/status for enabling, disabling,
    provisioning and clearing bonds. Persist settings using the existing
    settings patterns. Report failures and avoid echoing passkeys. Define
@@ -178,25 +311,36 @@ from serial; extend transport identity and routing deliberately.
 `android-egui/app/src/main/AndroidManifest.xml` is the package manifest.
 
 1. Add `BLE` alongside the existing KISS TCP and USB choices in the Radio
-   setup. List bonded devices, support explicit selection and reselection,
-   retain a suitable platform identity, and show connecting, ready, busy,
-   pairing/permission failures, and disconnected states.
+   setup. Provide an in-app, user-initiated BLE scan for unpaired stations and
+   show OS-bonded stations separately. Stop scanning after a bounded period or
+   when the user selects a device; allow retry. Support explicit selection and
+   reselection, retain a suitable platform identity, and show the paired/offline,
+   connecting, connected but not ready, ready/active, busy,
+   pairing/permission failure, and disconnected states.
 2. Implement an Android BLE GATT bridge, likely Java/JNI following the USB
    bridge's lifecycle, with a Rust transport adapter. Java handles asynchronous
    Android BLE callbacks, bonding, and GATT operations; Rust's existing KISS
    driver continues to own framing and the AX.25 session layer. Do not access
    `/dev` serial devices or require a virtual COM port.
 3. Support the port's Android API 23 minimum and target configuration. Declare
-   and request the appropriate permissions by Android version. Android 12+
-   requires runtime Nearby Devices permissions as applicable; older Android
-   versions may require location permission/services for **scanning**.
-   Listing bonded devices and scanning have different requirements. Do not
-   request scanning or location permissions unless the chosen workflow needs
-   them; handle denial and Bluetooth being disabled without repeated prompts.
-4. Connect, discover and validate the service, establish security, subscribe
-   to indications, and complete the agreed ownership/flow-control handshake.
-   Serialize Android GATT operations, respect negotiated MTU, bridge bounded
-   queues to Rust, and surface asynchronous failures and timeouts.
+   and request the appropriate permissions by Android version. For direct BLE
+   scanning on Android 12+ with a current target SDK, request the applicable
+   Nearby Devices scan and connect permissions; older Android versions may
+   require location permission/services for scanning. Request only permissions
+   needed for the action, explain them, and handle denial and Bluetooth being
+   disabled without repeated prompts. Consider Companion Device Manager on
+   API 26+ as an alternative discovery UI, with an API 23-25 path; association
+   alone does not connect or prove a Bluetooth bond.
+4. Connect to the selected discovered or bonded device, let Android handle any
+   passkey prompt, discover and validate the service, establish security,
+   subscribe to both indication characteristics, and complete the `HELLO`
+   handshake. Do not rely solely on a service-UUID scan filter: the current
+   firmware puts that UUID in the scan response. Validate the UUID after
+   connecting, and handle duplicate names. Treat only `STATUS.state=1` as
+   ready; handle idle and busy (including its reason and subsequent disconnect)
+   explicitly. Serialize Android GATT operations, respect negotiated MTU,
+   bridge bounded queues to Rust, and surface asynchronous failures and
+   timeouts.
 5. Integrate with existing reconnect and application lifecycle behavior.
    Cleanly close on Exit; handle Bluetooth toggles, out-of-range and stale
    bonds. Android may suspend or terminate background work: do not promise
@@ -212,9 +356,11 @@ from serial; extend transport identity and routing deliberately.
 **Starting points:** `src/tnc/drivers/kiss.rs`, `src/tnc/serial.rs`,
 `src/tnc/tcp.rs`, `src/config.rs`, and `src/ui/gui.rs`.
 
-1. Add a BLE transport selection and bonded-device picker without changing
-   existing serial/TCP defaults. Show a clear unsupported/unavailable state
-   on computers without a working BLE adapter.
+1. Add a BLE transport selection, discovery/pairing workflow, and
+   OS-bonded-device picker without changing existing serial/TCP defaults.
+   Distinguish paired/offline, connected but not ready, ready/active, busy,
+   and disconnected; show a clear unsupported/unavailable state on computers
+   without a working BLE adapter.
 2. Choose a maintained cross-platform BLE client or platform-specific
    implementation after checking OS support, pairing/discovery behavior,
    packaging, and licensing. State supported desktop OS versions explicitly;
@@ -230,15 +376,17 @@ from serial; extend transport identity and routing deliberately.
 
 ## Integration and validation
 
-1. **Contract first:** agree on UUIDs, versioning, security, handshake, queue
+1. **Contract first (complete):** agree on UUIDs, versioning, security, handshake, queue
    capacities, flow control, timeout/error semantics, Return, and bond recovery.
    Document byte-level formats and representative test vectors here before
    merging implementations. All three projects use the same contract.
 2. **Firmware + Android:** build with BLE off and on; compare resource use.
-   Pair a real Android device with Heltec V3 and V4, select the bonded device
-   in the Rust port, connect, exchange UI and connected AX.25 traffic, and
-   test close/reconnect. Validate on a real phone or tablet, not only an
-   emulator. Use a legal RF setup or appropriate dummy loads.
+   On a real Android device, use only GPNG and the system pairing prompt to
+   discover and bond with Heltec V3 and V4; do not rely on a separate BLE
+   diagnostic app or a general Bluetooth-settings scan. Also select an
+   existing bond, connect, exchange UI and connected AX.25 traffic, and test
+   close/reconnect. Validate on real hardware, not only an emulator. Use a
+   legal RF setup or appropriate dummy loads.
 3. **Desktop:** implement and test the same service against the same firmware;
    cover at least the intended first desktop OS and document other OS status.
 4. **Failure and regression tests:** default/small and larger MTUs; fragmented
@@ -252,20 +400,31 @@ from serial; extend transport identity and routing deliberately.
    WA8DED behavior, USB console access, and settings migration. Verify
    simultaneous access is refused according to the agreed ownership rules.
 
-## Open decisions before implementation
+## Remaining implementation and validation gates
 
-- Exact v1 UUIDs, protocol version representation, ownership handshake and
-  bounded bidirectional flow-control protocol.
-- Concrete stack/library and build flags for ESP32-S3, plus RAM/flash/power
-  budgets based on measurements. Other platforms require separate decisions.
-- Whether BLE enablement and passkey changes take effect immediately or after
-  restart, and whether a shared default is acceptable for the first release.
-- Android paired-device picker behavior across supported versions, and which
-  desktop OS is the first supported target.
-- User-facing reconnect policy and what to show for an interrupted AX.25
-  session; no promise of automatic recovery from an ambiguous write.
+- Contract approval is complete. Any wire-format changes require a versioned
+  revision before client implementations depend on them.
+- Builds confirm the ESP-IDF Bluedroid GATTS implementation compiles for V3/V4;
+  validate authenticated bonding, ATT queue-full rejection, indication and
+  credit behavior on actual boards and client operating systems.
+- Measure flash, heap, queue high-water marks, and power with BLE off,
+  advertising, and connected. The console reports current queue use and free
+  heap; high-water and power measurements remain to be collected.
+- Runtime Wi-Fi/BLE switching is not implemented in the supported images.
+  `ble off` retains the initialized stack until reboot; any future image
+  exposing both transports must enforce mutual exclusion in both directions.
+- Console enable/disable takes effect immediately, while freeing the BLE
+  controller/host resources requires reboot. Passkey changes while enabled
+  clear existing bonds; after a reboot with BLE disabled, temporarily enable
+  BLE before clearing bonds.
+- Android scan/pair implementation details and the first supported desktop OS
+  remain client-project decisions; a separate diagnostic app must not be needed.
+- Keep reconnect policy explicit; do not automatically replay ambiguous
+  writes or promise recovery of an interrupted AX.25 session.
 
 References: [Meshtastic client API](https://meshtastic.org/docs/development/device/client-api/)
 illustrates a different BLE-specific application protocol; it is not the
-proposed wire protocol. See also the existing [KISS description](../README.md)
-and [Wi-Fi KISS implementation](../src/tnc/wifi_kiss.cpp).
+agreed wire protocol. See also the existing [KISS description](../README.md)
+and [Wi-Fi KISS implementation](../src/tnc/wifi_kiss.cpp), Android's
+[BLE scanning guide](https://developer.android.com/develop/connectivity/bluetooth/ble/find-ble-devices)
+and [Bluetooth permissions guide](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions).

@@ -13,6 +13,9 @@
 #include "radio/radio.h"
 #include "util/ringbuffer.h"
 #include "wifi_kiss.h"
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+#include "ble_kiss.h"
+#endif
 
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR) && !defined(AXLORA_RELAY)
 #define AXLORA_RELAY
@@ -69,6 +72,12 @@ enum class SerialMode : uint8_t {
   Console = 0,
   Kiss    = 1,
   Wa8ded  = 2,
+};
+
+enum class KissSource : uint8_t {
+  Serial = 0,
+  Tcp = 1,
+  Ble = 2,
 };
 
 class Tnc {
@@ -306,7 +315,7 @@ class Tnc {
 
   // Serial
   void serviceSerial();
-  void handleKiss(const ax25::KissFrame& frame, bool fromTcp = false);
+  void handleKiss(const ax25::KissFrame& frame, KissSource source = KissSource::Serial);
   bool kissTcpActive() const {
 #if defined(AXLORA_VARIANT_STATION_G2)
     return wifiKiss_.active();
@@ -434,6 +443,9 @@ class Tnc {
   SerialMode        serialMode_  = SerialMode::Console;
 #if defined(AXLORA_VARIANT_STATION_G2)
   WifiKiss          wifiKiss_;
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  BleKiss           bleKiss_;
 #endif
   uint32_t          baudKiss_    = variant::SERIAL_BAUD;
   uint32_t          baudDed_     = variant::SERIAL_BAUD;
