@@ -9,6 +9,11 @@ hero:
     - theme: brand
       text: Flash firmware →
       link: /flash/
+      target: _self
+    - theme: alt
+      text: Open Node Manager
+      link: /manager/
+      target: _self
     - theme: alt
       text: Getting started
       link: /guide/

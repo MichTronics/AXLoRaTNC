@@ -7,7 +7,7 @@ if (!$vs) { throw 'Visual Studio C++ Build Tools were not found.' }
 $build = Join-Path $root '.pio\build\native-tests'
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $sources = @(
-  'test\test_wa8ded.cpp', 'src\tnc\tnc.cpp', 'src\tnc\tnc_ded.cpp',
+  'test\test_wa8ded.cpp', 'src\tnc\tnc.cpp', 'src\tnc\tnc_config.cpp', 'src\tnc\tnc_ded.cpp',
   'src\tnc\mailbox.cpp', 'src\aprs\aprs.cpp', 'src\util\crc.cpp',
   'src\ax25\ax25_addr.cpp', 'src\ax25\ax25_frame.cpp', 'src\ax25\ax25_fcs.cpp',
   'src\ax25\ax25_kiss.cpp', 'src\ax25\ax25_l2.cpp'

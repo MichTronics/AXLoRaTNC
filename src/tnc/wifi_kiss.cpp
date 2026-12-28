@@ -223,23 +223,27 @@ bool WifiKiss::saveMode(Mode mode) {
   return saved;
 }
 
+const char* WifiKiss::modeName() const {
+  return mode_ == Mode::Station ? "sta" : mode_ == Mode::AccessPoint ? "ap" : "off";
+}
+
 void WifiKiss::status() {
-  const char* mode = mode_ == Mode::Station ? "sta" : mode_ == Mode::AccessPoint ? "ap" : "off";
+  const char* mode = modeName();
   const IPAddress ip = mode_ == Mode::AccessPoint ? WiFi.softAPIP() : WiFi.localIP();
   Serial.printf("wifi mode=%s ready=%u ip=%s port=8100 client=%u heap=%u psram=%u\r\n",
                 mode, networkReady_ ? 1U : 0U, ip.toString().c_str(),
                 clientActive_ ? 1U : 0U, ESP.getFreeHeap(), ESP.getFreePsram());
 }
 
-void WifiKiss::command(const char* args) {
+bool WifiKiss::command(const char* args) {
   if (*args == '\0' || strcmp(args, "status") == 0) {
     status();
-    return;
+    return true;
   }
   if (strncmp(args, "ssid ", 5) == 0 || strncmp(args, "password ", 9) == 0) {
     if (mode_ != Mode::Off) {
       Serial.println("ERROR: use wifi off before changing credentials");
-      return;
+      return false;
     }
     const bool password = strncmp(args, "password ", 9) == 0;
     const char* value = args + (password ? 9 : 5);
@@ -247,13 +251,13 @@ void WifiKiss::command(const char* args) {
     if ((!password && (len == 0 || len > 32)) ||
         (password && (len < 8 || len > 63) && strcmp(value, "clear") != 0)) {
       Serial.println("ERROR: SSID must be 1-32 bytes; password 8-63 bytes or clear");
-      return;
+      return false;
     }
     if (password && strcmp(value, "clear") == 0) value = "";
-    if (!saveString(password ? "password" : "ssid", value)) return;
+    if (!saveString(password ? "password" : "ssid", value)) return false;
     strcpy(password ? password_ : ssid_, value);
     Serial.println(password ? "Wi-Fi password saved (hidden)" : "Wi-Fi SSID saved");
-    return;
+    return true;
   }
   Mode selected;
   if (strcmp(args, "off") == 0) selected = Mode::Off;
@@ -261,21 +265,22 @@ void WifiKiss::command(const char* args) {
   else if (strcmp(args, "ap") == 0) selected = Mode::AccessPoint;
   else {
     Serial.println("usage: wifi [status|off|sta|ap|ssid <name>|password <value>|password clear]");
-    return;
+    return false;
   }
   if (selected != Mode::Off &&
       (ssid_[0] == '\0' || (selected == Mode::AccessPoint && strlen(password_) < 8))) {
     Serial.println("ERROR: configure SSID and password first (AP requires a password)");
-    return;
+    return false;
   }
-  if (!saveMode(selected)) return;
+  if (!saveMode(selected)) return false;
   stop();
   mode_ = selected;
   if (!start()) {
     Serial.println("ERROR: Wi-Fi startup failed; mode is saved for retry after reboot");
-    return;
+    return false;
   }
   status();
+  return true;
 }
 
 }

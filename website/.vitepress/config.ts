@@ -5,8 +5,8 @@ export default defineConfig({
   description: 'AX.25 packet-radio TNC for ESP32 + LoRa',
   base: '/AXLoRaTNC/',
 
-  // /flash/ is a static HTML file in public/ — not a VitePress page.
-  ignoreDeadLinks: [/\/flash\//],
+  // Static apps in public/.
+  ignoreDeadLinks: [/\/(flash|manager)\//],
 
   head: [
     ['link', { rel: 'icon', href: '/AXLoRaTNC/favicon.svg' }],
@@ -18,6 +18,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide',   link: '/guide/' },
       { text: 'Flash',   link: '/flash/', target: '_self' },
+      { text: 'Node Manager', link: '/manager/', target: '_self' },
       { text: 'GitHub',  link: 'https://github.com/MichTronics/AXLoRaTNC' },
       { text: 'Releases',link: 'https://github.com/MichTronics/AXLoRaTNC/releases' },
     ],
@@ -27,6 +28,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting started',    link: '/guide/' },
+          { text: 'Node Manager', link: '/guide/manager' },
           { text: 'Radio config',       link: '/guide/radio-config' },
           { text: 'KISS mode',          link: '/guide/kiss' },
           { text: 'LinFBB / F6FBB KISS', link: '/guide/fbb-kiss' },

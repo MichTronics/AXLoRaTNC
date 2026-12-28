@@ -1,389 +1,223 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AXLoRaTNC – Web Installer</title>
-  <link rel="stylesheet" href="style.css" />
-  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js"></script>
-</head>
-<body>
-
-  <header>
-    <a class="back" href="/AXLoRaTNC/">← AXLoRaTNC docs</a>
-    <h1>AXLoRaTNC</h1>
-    <p class="tagline">AX.25 packet-radio TNC for ESP32 + LoRa<br>
-      AX.25 Level&nbsp;2 connected mode &bull; KISS &bull; WA8DED &bull; APRS &bull; NET/ROM</p>
-  </header>
-
-  <main>
-
-    <!-- ── Step 1: channel ─────────────────────────────────── -->
-    <section class="step">
-      <h2><span class="step-num">1</span> Choose channel</h2>
-      <div class="channel-row">
-
-        <label class="channel-card selected" id="lbl-stable">
-          <input type="radio" name="channel" value="stable" checked />
-          <div class="channel-body">
-            <span class="channel-name">Stable</span>
-            <span class="channel-badge badge-stable">recommended</span>
-            <span class="channel-ver" id="ver-stable">loading…</span>
-          </div>
-        </label>
-
-        <label class="channel-card" id="lbl-dev">
-          <input type="radio" name="channel" value="dev" />
-          <div class="channel-body">
-            <span class="channel-name">Dev</span>
-            <span class="channel-badge badge-dev">latest main</span>
-            <span class="channel-ver" id="ver-dev">loading…</span>
-          </div>
-        </label>
-
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090f1b" />
+    <title>Flash firmware · AXLoRaTNC</title>
+    <link rel="stylesheet" href="../manager/style.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="flash.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="../"
+          ><svg
+            width="36"
+            height="36"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.3"
+            stroke-linecap="round"
+          >
+            <path
+              d="M7 5a15 15 0 0 0 0 20M29 5a15 15 0 0 1 0 20M11 9a9 9 0 0 0 0 12M25 9a9 9 0 0 1 0 12M12 32l6-17 6 17M15 27h6"
+            />
+            <circle cx="18" cy="15" r="2.5" fill="currentColor" /></svg
+          >AXLoRa<span>TNC</span></a
+        >
+        <nav>
+          <a href="./" data-icon="flash" aria-current="page">Flash</a>
+          <a href="../manager/" data-icon="sliders">Configure</a>
+          <a href="../manager/#monitor" data-icon="pulse">Monitor</a>
+        </nav>
+        <a href="../guide/" class="guide">Guide ↗</a>
       </div>
-      <p class="channel-link" id="channel-link"></p>
-    </section>
+    </header>
 
-    <!-- ── Step 2: board ───────────────────────────────────── -->
-    <section class="step">
-      <h2><span class="step-num">2</span> Select your board</h2>
-      <div class="board-grid" id="board-grid">
-
-        <label class="board-card selected">
-          <input type="radio" name="board" value="devkitv1_e22" checked />
-          <div class="card-body">
-            <div class="board-name">ESP32 DevKit&nbsp;V1<br>+ EBYTE&nbsp;E22</div>
-            <div class="board-chip">ESP32 · SX1262</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="heltec_v3" />
-          <div class="card-body">
-            <div class="board-name">Heltec WiFi<br>LoRa&nbsp;32&nbsp;V3</div>
-            <div class="board-chip">ESP32-S3 · SX1262</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="heltec_v4" />
-          <div class="card-body">
-            <div class="board-name">Heltec WiFi<br>LoRa&nbsp;32&nbsp;V4 OLED</div>
-            <div class="board-chip">ESP32-S3R2 · 868/915 MHz</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="tbeam" />
-          <div class="card-body">
-            <div class="board-name">TTGO<br>T-Beam</div>
-            <div class="board-chip">ESP32 · SX1276</div>
-            <div class="board-untested">⚠ not tested</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="lilygo_t3_v161" />
-          <div class="card-body">
-            <div class="board-name">LilyGo T3<br>LoRa32&nbsp;V1.6.1</div>
-            <div class="board-chip">ESP32 · SX1276</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="tbeam_supreme_433" />
-          <div class="card-body">
-            <div class="board-name">LILYGO T-Beam<br>SUPREME&nbsp;433MHz</div>
-            <div class="board-chip">ESP32-S3 · SX1262</div>
-            <div class="board-untested">⚠ not tested</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="station_g2" />
-          <div class="card-body">
-            <div class="board-name">BQ Station G2</div>
-            <div class="board-chip">ESP32-S3 · SX1262</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="rak3112" />
-          <div class="card-body">
-            <div class="board-name">RAK3112</div>
-            <div class="board-chip">ESP32-S3 · SX1262</div>
-            <div class="board-untested">Experimental · browser flashing untested</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="HTIT-WB32LAF" />
-          <div class="card-body">
-            <div class="board-name">Heltec WiFi LoRa 32 V3.2</div>
-            <div class="board-chip">ESP32-S3 · SX1262</div>
-          </div>
-        </label>
-
-        <label class="board-card">
-          <input type="radio" name="board" value="sensecap_solar" />
-          <div class="card-body">
-            <div class="board-name">Seeed SenseCAP Solar</div>
-            <div class="board-chip">nRF52840 · SX1262</div>
-            <div class="board-untested">Experimental · USB serial DFU</div>
-          </div>
-        </label>
-
-      </div>
-    </section>
-
-    <!-- ── Step 3: flash ───────────────────────────────────── -->
-    <section class="step">
-      <h2><span class="step-num">3</span> Connect &amp; flash</h2>
-      <label id="profile-picker">Firmware profile
-        <select id="profile">
-          <option value="tnc">TNC</option>
-          <option value="relay">Digipeater</option>
-        </select>
-      </label>
-      <p id="relay-availability" role="status" hidden></p>
-      <p class="hint" id="esp-hint">Plug your board into USB. Use <strong>Chrome</strong> or <strong>Edge</strong> — Web Serial is not supported in Firefox or Safari.</p>
-
-      <div id="esp-install">
-        <div class="flash-row">
-        <esp-web-install-button id="install-btn" manifest="../firmware/devkitv1_e22/manifest.json">
-          <button slot="activate" class="install-btn">Install AXLoRaTNC</button>
-          <span slot="unsupported">
-            Your browser does not support Web Serial.
-            Use <a href="https://www.google.com/chrome/" target="_blank">Chrome</a> or
-            <a href="https://www.microsoft.com/edge" target="_blank">Edge</a>.
-          </span>
-        </esp-web-install-button>
+    <main class="wrap">
+      <section class="hero">
+        <div class="sky" aria-hidden="true"></div>
+        <div class="copy">
+          <div class="eyebrow"><i></i> AX.25 over LoRa</div>
+          <h1>Flash firmware</h1>
+          <p>Install AXLoRaTNC directly from your browser over USB.</p>
         </div>
+      </section>
+      <noscript>Enable JavaScript to load the firmware installer.</noscript>
+      <div class="layout">
+        <section class="selection" aria-label="Firmware selection">
+          <fieldset>
+            <legend><span>1</span> Firmware channel</legend>
+            <div class="channel-row">
+              <label class="channel-card">
+                <input type="radio" name="channel" value="stable" checked />
+                <span class="channel-icon" data-icon="check"></span>
+                <strong>Stable</strong><small>Recommended</small>
+                <code id="ver-stable">Loading…</code>
+              </label>
+              <label class="channel-card">
+                <input type="radio" name="channel" value="dev" />
+                <span class="channel-icon" data-icon="network"></span>
+                <strong>Dev</strong><small>Latest from main</small>
+                <code id="ver-dev">Loading…</code>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend><span>2</span> Select your board</legend>
+            <div id="board-grid">
+              <label class="board-card">
+                <input type="radio" name="board" value="devkitv1_e22" checked />
+                <span class="board-art" data-model="devkit" aria-hidden="true"></span>
+                <strong>ESP32 DevKit V1 + EBYTE E22</strong><small>ESP32 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="heltec_v3" />
+                <span class="board-art" data-model="heltec" aria-hidden="true"></span>
+                <strong>Heltec WiFi LoRa 32 V3</strong><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="heltec_v4" />
+                <span class="board-art" data-model="heltec4" aria-hidden="true"></span>
+                <strong>Heltec LoRa 32 V4 OLED</strong><small>S3R2 · 868/915 MHz</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="lilygo_t3_v161" />
+                <span class="board-art" data-model="lily" aria-hidden="true"></span>
+                <strong>LilyGo T3 LoRa32 V1.6.1</strong><small>ESP32 · SX1276</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="HTIT-WB32LAF" />
+                <span class="board-art" data-model="heltec32" aria-hidden="true"></span>
+                <strong>Heltec WiFi LoRa 32 V3.2</strong><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="station_g2" />
+                <span class="board-art" data-model="station" aria-hidden="true"></span>
+                <strong>BQ Station G2</strong><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="rak3112" />
+                <span class="board-art" data-model="rak3112" aria-hidden="true"></span>
+                <span class="badge">Experimental</span> <strong>RAK3112</strong><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="tbeam" />
+                <span class="board-art" data-model="beam" aria-hidden="true"></span
+                ><span class="badge">Untested</span> <strong>TTGO T-Beam</strong><small>ESP32 · SX1276</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="tbeam_supreme_433" />
+                <span class="board-art" data-model="supreme" aria-hidden="true"></span
+                ><span class="badge">Untested</span> <strong>T-Beam SUPREME 433 MHz</strong
+                ><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
+                <input type="radio" name="board" value="sensecap_solar" />
+                <span class="board-art" data-model="solar" aria-hidden="true"></span
+                ><span class="badge">Experimental</span> <strong>Seeed SenseCAP Solar</strong
+                ><small>nRF52840 · SX1262</small>
+              </label>
+            </div>
+          </fieldset>
+        </section>
+        <aside>
+          <article id="installer">
+            <h2><span>3</span> Connect &amp; flash</h2>
+            <dl>
+              <div>
+                <dt>Board</dt>
+                <dd id="target"></dd>
+              </div>
+              <div>
+                <dt>Firmware</dt>
+                <dd><a id="channel-link" target="_blank" rel="noopener"></a></dd>
+              </div>
+              <div>
+                <dt>Build date</dt>
+                <dd id="date"></dd>
+              </div>
+            </dl>
+            <p id="board-note" hidden></p>
+            <label id="profile-picker"
+              >Firmware profile
+              <select id="profile">
+                <option value="tnc">TNC</option>
+                <option value="relay">Digipeater</option>
+              </select>
+              <small id="profile-hint"></small>
+            </label>
+            <p id="esp-hint">
+              Use a USB data cable and close other serial tools. Select your board’s port when prompted.
+            </p>
+            <div id="sensecap-steps" hidden>
+              <strong>USB serial DFU · Digipeater</strong>
+              <ol>
+                <li>Connect your node via USB and close other serial tools.</li>
+                <li>Press <strong>RST</strong> twice, then select the new DFU port when flashing.</li>
+                <li>Keep USB connected until the update finishes.</li>
+              </ol>
+              <a href="../guide/#install-on-sensecap-solar">DFU troubleshooting ↗</a>
+            </div>
+            <div id="availability" role="status">Checking firmware…</div>
+            <button id="retry" hidden data-icon="refresh">Check again</button>
+            <div id="esp-install" hidden>
+              <esp-web-install-button id="install-btn">
+                <button type="button" class="primary" data-icon="flash" slot="activate">
+                  Install AXLoRaTNC
+                </button>
+                <span slot="unsupported">Use desktop Chrome or Edge with Web Serial to flash over USB.</span>
+              </esp-web-install-button>
+            </div>
+            <div id="sensecap-install" hidden>
+              <button type="button" class="primary" data-icon="flash" id="sensecap-flash" disabled>
+                Flash via USB
+              </button>
+              <progress
+                id="sensecap-progress"
+                max="100"
+                value="0"
+                aria-label="SenseCAP flashing progress"
+                hidden
+              ></progress>
+              <div id="sensecap-flash-status" role="status"></div>
+              <a id="sensecap-download" data-icon="download" download hidden>Download SenseCAP DFU ZIP</a>
+            </div>
+            <small id="browser" data-icon="usb">Chrome or Edge on desktop</small>
+          </article>
+          <article id="after">
+            <h2><span>4</span> Configure your node</h2>
+            <p>Close the installer and wait for your node to restart. Keep the USB cable connected.</p>
+            <a class="configure" href="../manager/" data-icon="sliders">Configure node →</a>
+            <details>
+              <summary>Manual console setup</summary>
+              <ol>
+                <li>Open a serial monitor at <strong>115&nbsp;200&nbsp;baud</strong>.</li>
+                <li>Set your callsign: <code>callsign N0CALL-0</code></li>
+                <li>Check radio defaults: <code>radio</code></li>
+                <li id="esp-first-use">
+                  Attach a KISS client (kissattach, Dire Wolf, BPQ) or switch to WA8DED: <code>mode ded</code>
+                </li>
+                <li id="relay-first-use" hidden>
+                  Set the manager and leave the serial interface in console mode for
+                  <a href="../guide/digipeater.html#standalone-relay">standalone digipeating</a>.
+                </li>
+              </ol>
+            </details>
+          </article>
+        </aside>
       </div>
-
-      <div id="sensecap-install" hidden>
-        <div class="flash-row">
-          <button type="button" class="install-btn" id="sensecap-flash" disabled>Flash via USB</button>
-          <progress id="sensecap-progress" max="100" value="0" aria-label="SenseCAP flashing progress" hidden></progress>
+      <footer>
+        <span>Flash at your own risk. Follow local radio regulations.</span>
+        <div>
+          <a href="https://github.com/MichTronics/AXLoRaTNC">GitHub ↗</a>
+          <a href="https://github.com/MichTronics/AXLoRaTNC/releases">Releases ↗</a>
+          <a href="../guide/bpq.html">BPQ setup ↗</a>
         </div>
-        <p><a id="sensecap-download" download hidden>Download SenseCAP DFU ZIP</a></p>
-        <p id="sensecap-availability" role="status"></p>
-        <p id="sensecap-flash-status" role="status"></p>
-        <ol>
-          <li>Connect the SenseCAP Solar Node with a USB data cable and close any serial monitor.</li>
-          <li>Press <strong>RST</strong> twice and identify the new DFU serial port.</li>
-          <li>In Chrome or Edge, click <strong>Flash via USB</strong> and select the DFU port. Keep USB connected until flashing completes.</li>
-        </ol>
-        <p><a href="../guide/#install-on-sensecap-solar">Command-line alternative and troubleshooting</a></p>
-      </div>
-
-      <p class="status-line" id="status-line"></p>
-    </section>
-
-    <!-- ── Step 4: first use ───────────────────────────────── -->
-    <section class="step">
-      <h2><span class="step-num">4</span> First use</h2>
-      <ol>
-        <li>Open a serial monitor at <strong>115&nbsp;200&nbsp;baud</strong>.</li>
-        <li>Set your callsign: <code>callsign N0CALL-0</code></li>
-        <li>Check radio defaults: <code>radio</code></li>
-        <li id="esp-first-use">Attach a KISS client (kissattach, Dire Wolf, BPQ) or switch to WA8DED: <code>mode ded</code></li>
-        <li id="relay-first-use" hidden>Set the manager and leave the serial interface in console mode for <a href="../guide/digipeater#standalone-relay">standalone digipeating</a>.</li>
-      </ol>
-      <p>Full documentation: <a href="/AXLoRaTNC/guide/">Guide</a> &bull;
-         <a href="https://github.com/MichTronics/AXLoRaTNC#readme" target="_blank">README on GitHub</a></p>
-    </section>
-
-  </main>
-
-  <footer>
-    <p>
-      <a href="https://github.com/MichTronics/AXLoRaTNC" target="_blank">GitHub</a> &bull;
-      <a href="https://github.com/MichTronics/AXLoRaTNC/releases" target="_blank">Releases</a> &bull;
-      <a href="/AXLoRaTNC/guide/bpq">BPQ/LinBPQ setup</a>
-    </p>
-    <p class="small">AXLoRaTNC is open-source firmware. Flash at your own risk. Comply with local radio regulations.</p>
-  </footer>
-
-  <script>
-    // ── State ─────────────────────────────────────────────────────────────
-    let indexData  = null;
-    let channel    = 'stable';
-    let board      = 'devkitv1_e22';
-
-    const installBtn  = document.getElementById('install-btn');
-    const espInstall = document.getElementById('esp-install');
-    const espHint = document.getElementById('esp-hint');
-    const profilePicker = document.getElementById('profile-picker');
-    const profile = document.getElementById('profile');
-    const relayAvailability = document.getElementById('relay-availability');
-    const sensecapInstall = document.getElementById('sensecap-install');
-    const sensecapDownload = document.getElementById('sensecap-download');
-    const sensecapAvailability = document.getElementById('sensecap-availability');
-    const sensecapFlash = document.getElementById('sensecap-flash');
-    const sensecapProgress = document.getElementById('sensecap-progress');
-    const sensecapFlashStatus = document.getElementById('sensecap-flash-status');
-    const dfuModuleUrl = 'https://cdn.jsdelivr.net/gh/meshcore-dev/flasher.meshcore.io@45a5257bf792b11a83f4c51c18d4f312addfb677/lib/dfu.js';
-    const espFirstUse = document.getElementById('esp-first-use');
-    const relayFirstUse = document.getElementById('relay-first-use');
-    const statusLine  = document.getElementById('status-line');
-    const channelLink = document.getElementById('channel-link');
-
-    // ── Load index.json ───────────────────────────────────────────────────
-    async function loadIndex() {
-      try {
-        const r = await fetch('../firmware/index.json');
-        if (!r.ok) throw new Error(r.status);
-        indexData = await r.json();
-        renderChannelInfo();
-      } catch {
-        document.getElementById('ver-stable').textContent = 'unavailable';
-        document.getElementById('ver-dev').textContent    = 'unavailable';
-      }
-    }
-
-    function renderChannelInfo() {
-      const ch = indexData?.channels ?? {};
-
-      const stable = ch.stable;
-      document.getElementById('ver-stable').textContent =
-        stable ? stable.version : 'none';
-
-      const dev = ch.dev;
-      document.getElementById('ver-dev').textContent =
-        dev ? dev.version : 'none';
-
-      updateManifest();
-    }
-
-    // ── Compute & set manifest URL ────────────────────────────────────────
-    function updateManifest() {
-      const ch   = indexData?.channels?.[channel];
-      const tmpl = ch?.manifest_path ?? (
-        channel === 'stable'
-          ? 'firmware/{board}/manifest.json'
-          : 'firmware/dev/{board}/manifest.json'
-      );
-      const isSensecap = board === 'sensecap_solar';
-      const isRelay = !isSensecap && profile.value === 'relay';
-      const rel = '../' + tmpl.replace('{board}', isRelay ? `${board}_relay` : board);
-      profilePicker.hidden = espHint.hidden = isSensecap;
-      espInstall.hidden = isSensecap || isRelay;
-      espFirstUse.hidden = isSensecap || isRelay;
-      relayFirstUse.hidden = !isSensecap && !isRelay;
-      relayAvailability.hidden = !isRelay;
-      sensecapInstall.hidden = !isSensecap;
-      if (isSensecap) {
-        checkSensecapDownload(rel.replace(/manifest\.json$/, 'AXLoRaTNC-sensecap_solar-dfu.zip'));
-      } else {
-        installBtn.manifest = rel;
-        if (isRelay) checkRelayManifest(rel);
-      }
-      updateStatusLine(ch);
-    }
-
-    profile.addEventListener('change', updateManifest);
-
-    async function checkRelayManifest(url) {
-      relayAvailability.textContent = 'Checking firmware availability...';
-      const response = await fetch(url, { method: 'HEAD' }).catch(() => null);
-      if (relayAvailability.hidden || installBtn.manifest !== url) return;
-      espInstall.hidden = !response?.ok;
-      relayAvailability.textContent = response?.ok ? '' : 'Digipeater firmware is not available on this channel. Try the other channel.';
-    }
-
-    async function checkSensecapDownload(url) {
-      const requestedChannel = channel;
-      sensecapDownload.hidden = true;
-      sensecapFlash.disabled = true;
-      sensecapProgress.hidden = true;
-      sensecapFlashStatus.textContent = '';
-      sensecapAvailability.textContent = 'Checking firmware availability...';
-      const response = await fetch(url, { method: 'HEAD' }).catch(() => null);
-      if (board !== 'sensecap_solar' || channel !== requestedChannel) return;
-      if (response?.ok) {
-        sensecapDownload.href = url;
-        sensecapDownload.hidden = false;
-        sensecapFlash.disabled = !navigator.serial;
-        sensecapAvailability.textContent = navigator.serial ? '' : 'Browser flashing requires Web Serial. Download the ZIP to flash from the command line.';
-      } else {
-        sensecapAvailability.textContent = 'No SenseCAP DFU ZIP available for this channel. Try the other channel or build from source.';
-      }
-    }
-
-    sensecapFlash.addEventListener('click', async () => {
-      const firmwareUrl = sensecapDownload.href;
-      const selectors = Array.from(document.querySelectorAll('input[name="channel"], input[name="board"]'));
-      sensecapFlash.disabled = true;
-      selectors.forEach(input => { input.disabled = true; });
-      sensecapProgress.hidden = true;
-      sensecapProgress.value = 0;
-      sensecapFlashStatus.textContent = 'Select the SenseCAP DFU serial port.';
-      let port;
-      try {
-        port = await navigator.serial.requestPort();
-        sensecapFlashStatus.textContent = 'Preparing DFU package...';
-        const [response, { Dfu }] = await Promise.all([fetch(firmwareUrl), import(dfuModuleUrl)]);
-        if (!response.ok) throw new Error(`Firmware download failed (${response.status}).`);
-        const firmware = await response.blob();
-        sensecapProgress.hidden = false;
-        sensecapFlashStatus.textContent = 'Flashing. Keep the USB cable connected.';
-        await new Dfu(port, false).dfuUpdate(firmware, percent => {
-          sensecapProgress.value = Math.min(99, percent);
-        });
-        sensecapProgress.value = 100;
-        sensecapFlashStatus.textContent = 'Flashing complete. Wait for the SenseCAP to reboot.';
-      } catch (error) {
-        sensecapProgress.hidden = true;
-        sensecapFlashStatus.textContent = error.name === 'NotFoundError' && !port
-          ? 'No serial port selected.'
-          : `Flashing failed: ${error.message}. Enter DFU mode again and retry, or use the ZIP download.`;
-      } finally {
-        if (port?.readable || port?.writable) await port.close().catch(() => {});
-        selectors.forEach(input => { input.disabled = false; });
-        sensecapFlash.disabled = false;
-      }
-    });
-
-    function updateStatusLine(ch) {
-      if (!ch) {
-        statusLine.textContent = channel === 'dev'
-          ? 'Dev firmware not yet available — trigger a push to main first.'
-          : '';
-        return;
-      }
-      const date = ch.date ? ` · ${ch.date}` : '';
-      statusLine.textContent = `${ch.version}${date}`;
-
-      const url = ch.release_url ?? ch.commit_url ?? '';
-      channelLink.innerHTML = url
-        ? `<a href="${url}" target="_blank">View on GitHub →</a>`
-        : '';
-    }
-
-    // ── Channel toggle ────────────────────────────────────────────────────
-    document.querySelectorAll('input[name="channel"]').forEach(radio => {
-      radio.addEventListener('change', () => {
-        channel = radio.value;
-        document.querySelectorAll('.channel-card').forEach(c => c.classList.remove('selected'));
-        radio.closest('.channel-card').classList.add('selected');
-        updateManifest();
-      });
-    });
-
-    // ── Board cards ───────────────────────────────────────────────────────
-    document.querySelectorAll('input[name="board"]').forEach(radio => {
-      radio.addEventListener('change', () => {
-        board = radio.value;
-        document.querySelectorAll('.board-card').forEach(c => c.classList.remove('selected'));
-        radio.closest('.board-card').classList.add('selected');
-        updateManifest();
-      });
-    });
-
-    loadIndex();
-  </script>
-
-</body>
+      </footer>
+    </main>
+  </body>
 </html>

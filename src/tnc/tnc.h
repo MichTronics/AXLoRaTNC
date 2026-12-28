@@ -316,6 +316,10 @@ class Tnc {
   }
   void emitKissData(const uint8_t* frameNoFcs, size_t len);
   void handleConsoleLine(char* line);
+  void handleConfig(char* args);
+  void printConfig(bool defaults) const;
+  void printMonitor() const;
+  const char* setConfig(const char* key, char* value);
   void handleQuietEscape(uint8_t byte);
 
   // WA8DED
@@ -423,6 +427,7 @@ class Tnc {
   ax25::KissDecoder kiss_;
   KissParams        kissParams_{};
   char              line_[256]{};
+  bool              lineOverflow_ = false;
   size_t            linePos_     = 0;
   char              escapeLine_[16]{};
   size_t            escapePos_   = 0;
