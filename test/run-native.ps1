@@ -40,6 +40,10 @@ $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:wa8ded-tests.exe && wa8ded-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_BLE_KISS ' +
+  '/I"' + (Join-Path $root 'test\native_ble') + '" ' +
+  ($includes -join ' ') + ' ' + ($sources -join ' ') + ' "' +
+  (Join-Path $root 'test\test_ble_kiss_stub.cpp') + '" /Fe:ble-routing-tests.exe && ble-routing-tests.exe' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_RELAY ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:esp32-relay-tests.exe && esp32-relay-tests.exe' +

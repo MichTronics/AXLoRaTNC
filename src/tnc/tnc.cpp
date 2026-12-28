@@ -669,8 +669,9 @@ void Tnc::finishRawTx(radio::Result result) {
     // the same serial stream belongs to the host protocol and raw KISS bytes would
     // force clients such as LinFBB to resync before seeing pending events.
   #if !defined(AXLORA_RELAY)
-    if (serialMode_ == SerialMode::Console && !kissTcpActive() && tx.len >= 2) {
-      emitKissData(tx.data, tx.len - 2);
+    if (serialMode_ == SerialMode::Console && !kissTcpActive() &&
+        !kissBleActive() && tx.len >= 2) {
+      emitKissData(tx.data, tx.len - 2, true);
     }
 #endif
     if (tx.chIdx < CHANNEL_COUNT) {
@@ -1119,7 +1120,8 @@ void Tnc::handleKiss(const ax25::KissFrame& frame, KissSource source) {
   }
 }
 
-void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len) {
+void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len, bool consoleOnly) {
+  (void)consoleOnly;
   ax25::KissFrame kissFrame{};
   kissFrame.command = ax25::KissCommand::Data;
   kissFrame.len = len > sizeof(kissFrame.data) ? sizeof(kissFrame.data) : len;
@@ -1128,14 +1130,14 @@ void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len) {
   size_t encodedLen = 0;
   if (ax25::encodeKiss(kissFrame, encoded, sizeof(encoded), encodedLen)) {
 #if defined(AXLORA_VARIANT_STATION_G2)
-    if (wifiKiss_.active()) {
+    if (!consoleOnly && wifiKiss_.active()) {
       wifiKiss_.sendFrame(encoded, encodedLen);
       ++kissOutFrames_;
       return;
     }
 #endif
 #if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
-    if (bleKiss_.active()) {
+    if (!consoleOnly && bleKiss_.active()) {
       bleKiss_.sendFrame(encoded, encodedLen);
       ++kissOutFrames_;
       return;

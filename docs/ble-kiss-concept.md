@@ -1,9 +1,10 @@
 # BLE KISS concept: AXLoRaTNC, GPNG Android, and GPNG desktop
 
-Status: **v1 wire contract approved; firmware implementation in progress**.
-An initial Heltec V4 test confirmed BLE discovery and bonding using a
-diagnostic app. GPNG integration, KISS traffic, and other hardware tests
-remain unvalidated.
+Status: **v1 firmware and Android client implemented; hardware validation in
+progress**. A Heltec V4 test confirmed scanning, pairing and connecting from
+GPNG Android. A firmware fix for an observed outgoing KISS echo is in place;
+the fix, full bidirectional traffic, and the remaining hardware cases still
+need validation on hardware.
 
 This document is the shared starting point for three independent projects:
 
@@ -53,16 +54,24 @@ frames without the radio FCS, as for the existing KISS transports.
 
 ### v1 wire contract
 
-The repository owner approved these values for the first firmware
-implementation. Clients must use this contract. Hardware tests may still
-identify issues that require a versioned revision.
+These UUIDs match the deployed Heltec firmware. Clients must use this
+contract. Hardware tests may still identify issues that require a versioned
+revision.
 
 | Attribute | UUID |
 | --- | --- |
 | Service | `32f23e89-7035-4f7d-997d-749cb23a3991` |
-| KISS input | `37906c37-0a3e-480e-9088-71d1a92ec5cf` |
-| KISS output | `dd318e5b-9c5b-4703-9f8e-05b82a6d1d0c` |
-| Control/status | `c38a09ec-5907-4f6b-9ce6-ff985a0b25c0` |
+| KISS input | `37906c37-0a3e-480e-9088-71d1a9ec5ccf` |
+| KISS output | `dd318e5b-9c5b-4703-9f8e-05b8a26d1d0c` |
+| Control/status | `c38a09ec-596b-4f6b-9ce6-ff985a0b25c0` |
+
+An earlier revision of this document incorrectly listed input
+`37906c37-0a3e-480e-9088-71d1a92ec5cf`, output
+`dd318e5b-9c5b-4703-9f8e-05b82a6d1d0c`, and control
+`c38a09ec-5907-4f6b-9ce6-ff985a0b25c0`. Those are historical
+documentation values, not the characteristic UUIDs in the current
+firmware. GPNG Android also accepts that complete older set for compatibility;
+new clients should use the table above.
 
 Control values are exactly 8 bytes. Multi-byte integers are unsigned
 little-endian; reserved bytes must be zero.
@@ -376,10 +385,10 @@ from serial; extend transport identity and routing deliberately.
 
 ## Integration and validation
 
-1. **Contract first (complete):** agree on UUIDs, versioning, security, handshake, queue
+1. **Contract first:** document UUIDs, versioning, security, handshake, queue
    capacities, flow control, timeout/error semantics, Return, and bond recovery.
-   Document byte-level formats and representative test vectors here before
-   merging implementations. All three projects use the same contract.
+   The table above corrects the original UUID transcription to match the
+   firmware. Desktop integration remains outstanding.
 2. **Firmware + Android:** build with BLE off and on; compare resource use.
    On a real Android device, use only GPNG and the system pairing prompt to
    discover and bond with Heltec V3 and V4; do not rely on a separate BLE
@@ -405,8 +414,11 @@ from serial; extend transport identity and routing deliberately.
 - Contract approval is complete. Any wire-format changes require a versioned
   revision before client implementations depend on them.
 - Builds confirm the ESP-IDF Bluedroid GATTS implementation compiles for V3/V4;
-  validate authenticated bonding, ATT queue-full rejection, indication and
+  V4 scanning, pairing and connecting were confirmed with GPNG Android.
+  Validate bidirectional traffic, ATT queue-full rejection, indication and
   credit behavior on actual boards and client operating systems.
+- Hardware-retest the BLE TX echo fix: successful radio transmission no longer
+  sends the console KISS echo to BLE. The client's own TX monitor is separate.
 - Measure flash, heap, queue high-water marks, and power with BLE off,
   advertising, and connected. The console reports current queue use and free
   heap; high-water and power measurements remain to be collected.
@@ -417,8 +429,8 @@ from serial; extend transport identity and routing deliberately.
   controller/host resources requires reboot. Passkey changes while enabled
   clear existing bonds; after a reboot with BLE disabled, temporarily enable
   BLE before clearing bonds.
-- Android scan/pair implementation details and the first supported desktop OS
-  remain client-project decisions; a separate diagnostic app must not be needed.
+- Android scan/pair is implemented in GPNG; the first supported desktop OS
+  remains a client-project decision. A separate diagnostic app must not be needed.
 - Keep reconnect policy explicit; do not automatically replay ambiguous
   writes or promise recovery of an interrupted AX.25 session.
 

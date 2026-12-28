@@ -323,7 +323,14 @@ class Tnc {
     return false;
 #endif
   }
-  void emitKissData(const uint8_t* frameNoFcs, size_t len);
+  bool kissBleActive() const {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+    return bleKiss_.active();
+#else
+    return false;
+#endif
+  }
+  void emitKissData(const uint8_t* frameNoFcs, size_t len, bool consoleOnly = false);
   void handleConsoleLine(char* line);
   void handleConfig(char* args);
   void printConfig(bool defaults) const;
