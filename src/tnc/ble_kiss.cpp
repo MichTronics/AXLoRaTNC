@@ -15,6 +15,7 @@
 extern "C" {
 #include <nimble/nimble/host/include/host/ble_hs_mbuf.h>
 #include <nimble/nimble/host/include/host/ble_sm.h>
+#include <nimble/nimble/host/include/host/ble_store.h>
 #include <nimble/nimble/host/src/ble_gatt_priv.h>
 #include <nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h>
 #include <nimble/nimble/host/services/gatt/include/services/gatt/ble_svc_gatt.h>
@@ -728,7 +729,11 @@ bool BleKiss::clearBonds() {
     portEXIT_CRITICAL(&mux_);
   }
   const int count = NimBLEDevice::getNumBonds();
-  const bool cleared = NimBLEDevice::deleteAllBonds();
+  ble_addr_t peers[MYNEWT_VAL(BLE_STORE_MAX_BONDS)]{};
+  int remaining = 0;
+  const bool cleared = NimBLEDevice::deleteAllBonds() &&
+      ble_store_util_bonded_peers(peers, &remaining, MYNEWT_VAL(BLE_STORE_MAX_BONDS)) == 0 &&
+      remaining == 0;
   if (wasAdvertising) maybeStartAdvertising();
   if (!cleared) {
     Serial.println("ERROR: could not remove BLE bonds");
