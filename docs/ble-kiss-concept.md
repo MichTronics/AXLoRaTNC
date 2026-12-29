@@ -157,10 +157,10 @@ Wi-Fi because the BLE controller/host remains initialized until reboot.
 When compiled in, BLE is runtime-disabled by default and can be enabled or
 disabled through the local console using `ble on`, `ble off`, and `ble status`.
 The fixed 4 KiB input and output queues remain allocated even when BLE is
-disabled; only the Bluetooth stack initialization is skipped. The factory
-passkey is `004750`, a six-digit passkey and weak shared default. Change it with
-`ble passkey <six digits>`; `ble bonds clear` removes existing bonds. Changing
-the passkey while BLE is running clears old bonds and requires pairing again.
+disabled; only the Bluetooth stack initialization is skipped. Set a device
+passkey with `ble passkey <six digits>` before enabling BLE. Turn BLE off and
+disconnect before changing the passkey. The next enable clears old bonds before
+advertising. Use `ble bonds clear` to remove stale bonds manually.
 Do not print the passkey in normal status or logs.
 
 ### BLE service
@@ -228,11 +228,9 @@ with radio delivery.
   complete pairing only when the application accesses a protected GATT
   endpoint; handle that prompt and report failures. Pairing alone does not mean
   the KISS service is connected or ready.
-- The initial default is `004750`: BLE passkeys are six decimal
-  digits. Treat it as a passkey, not a four-byte string or hexadecimal
-  integer. It is intentionally easy to provision on boards without a screen,
-  but anyone who knows it may be able to pair and transmit through the modem;
-  users should change it where practical.
+- Provision a separate six-digit decimal BLE passkey for each board through
+  the local console before enabling the transport. Enter it in the operating
+  system's pairing prompt.
 - Require the intended authenticated, encrypted, bonded connection for KISS
   access. Check the stack's I/O capabilities and actual pairing method on
   each board and OS: a displayed or configured PIN alone does not guarantee
@@ -427,7 +425,8 @@ BLE so each can route output and release ownership correctly.
   `ble bonds clear` on the modem. A remaining modem-side bond rejects
   replacement pairing before Android shows a passkey dialog. Bond clearing
   pauses advertising because NimBLE cannot remove identity keys while
-  advertising, then resumes it. Firmware does not silently clear bonds.
+  advertising, then resumes it. Provisioning a passkey also clears old bonds
+  before the first advertisement with that passkey.
   Validate bidirectional traffic, ATT queue-full rejection, indication and
   credit behavior on actual boards and client operating systems.
 - The standard T3 firmware includes BLE and passes basic hardware checks,
@@ -444,9 +443,9 @@ BLE so each can route output and release ownership correctly.
 - Station G2 enforces Wi-Fi/BLE mutual exclusion in both directions.
   `ble off` retains the initialized stack until reboot.
 - Console enable/disable takes effect immediately, while freeing the BLE
-  controller/host resources requires reboot. Passkey changes while enabled
-  clear existing bonds; after a reboot with BLE disabled, temporarily enable
-  BLE before clearing bonds.
+  controller/host resources requires reboot. Turn BLE off to change its passkey.
+  The first enable after a passkey change or an upgrade from the shared-code
+  firmware clears existing bonds before advertising.
 - Android scan/pair is implemented in GPNG; the first supported desktop OS
   remains a client-project decision. A separate diagnostic app must not be needed.
 - Keep reconnect policy explicit; do not automatically replay ambiguous

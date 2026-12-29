@@ -38,6 +38,9 @@ struct TncTestAccess {
     return modem.enqueueDedEvent(channel, code, data, len);
   }
   static void kiss(Tnc& modem, const ax25::KissFrame& frame) { modem.handleKiss(frame); }
+  static void kissTcp(Tnc& modem, const ax25::KissFrame& frame) {
+    modem.handleKiss(frame, KissSource::Tcp);
+  }
   static void controlBle(Tnc& modem, const ax25::KissFrame& frame) {
     modem.handleKiss(frame, KissSource::Ble);
   }
@@ -1802,9 +1805,16 @@ static void testKissControl() {
   uint8_t flags = 0;
   assert(decode(Serial.output, flags).find("\"product\":\"AXLoRaTNC\"") != std::string::npos);
   assert(flags == 0);
+  Serial.output.clear();
+  Access::kissTcp(station, request);
+  assert(Serial.output.empty() && Access::depth(station) == 0);
   const auto get = ask("config get ab");
   assert(get.first.find("@AXL ab {\"schema\":1") != std::string::npos && get.second == 0);
   assert(ask("config set ab text \"hello\"").first.find("{\"ok\":true}") != std::string::npos);
+  const char tcpSetting[] = "config set ab text \"network\"";
+  request.len = 15 + sizeof(tcpSetting) - 1;
+  memcpy(request.data + 15, tcpSetting, sizeof(tcpSetting) - 1);
+  Access::kissTcp(station, request);
   assert(ask("config get ab").first.find("\"text\":\"hello\"") != std::string::npos);
   assert(ask("config set ab sf 99").first.find("{\"error\":") != std::string::npos);
   for (const char* command : {"mode console", "KISS ON", "config reboot ab", "sendui CQ nope",

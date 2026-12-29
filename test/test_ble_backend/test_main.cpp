@@ -26,6 +26,13 @@ int write(uint16_t handle, const uint8_t* value, size_t len) {
   return result;
 }
 
+void test_custom_passkey_required_before_start() {
+  TEST_ASSERT_FALSE(ble->command("on"));
+  TEST_ASSERT_FALSE(ble->command("passkey 004750"));
+  TEST_ASSERT_FALSE(ble->start());
+  TEST_ASSERT_FALSE(ble->started_);
+}
+
 void test_authentication_and_subscription_required() {
   const uint8_t hello[]{1, 1, 32, 0, 0, 0, 0, 0};
   ble->authenticated_ = false;
@@ -236,6 +243,7 @@ void setUp() {
   ble->outputSubscribed_ = true;
   ble->controlSubscribed_ = true;
   ble->allowClient_ = true;
+  ble->resetBonds_ = false;
 }
 
 void tearDown() {
@@ -250,7 +258,11 @@ void setup() {
   UNITY_BEGIN();
   service = new BleKiss;
   TEST_ASSERT_NOT_NULL(service);
+  // Start the backend fixture without modifying this board's stored passkey or bonds.
+  memcpy(service->passkey_, "725163", sizeof(service->passkey_));
+  service->resetBonds_ = false;
   TEST_ASSERT_TRUE(service->start());
+  RUN_TEST(test_custom_passkey_required_before_start);
   RUN_TEST(test_authentication_and_subscription_required);
   RUN_TEST(test_queue_full_write_is_rejected_without_partial_acceptance);
   RUN_TEST(test_credit_limits_and_invalid_messages);

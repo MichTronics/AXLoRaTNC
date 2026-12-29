@@ -1,7 +1,8 @@
 # AXLoRaTNC KISS control v1: GPNG integration
 
 This extension lets a host configure AXLoRaTNC without leaving KISS mode.
-It works over serial, Station G2 KISS TCP, and the BLE KISS byte stream.
+It works over USB serial KISS and the authenticated BLE KISS byte stream.
+Station G2 KISS TCP supports packet traffic and ignores this extension.
 The BLE GATT credit/status characteristic is **not** this protocol: send these
 frames through the normal KISS input/output characteristics.
 
@@ -173,9 +174,9 @@ sensor output is injected as unframed text into serial KISS.
 - Connect the panel to the existing driver/session task and transport; do not
   bypass BLE flow control, switch out of KISS, or run a separate console session.
 - Retain a manual refresh/readback action and display per-field errors.
-- KISS control adds no authentication. Serial access, BLE pairing and TCP network
-  access remain the trust boundary. Keep unauthenticated KISS TCP on trusted
-  networks; an authorized KISS peer can change persistent configuration.
+- Enable the panel on USB serial or authenticated BLE. Use local USB access or
+  the provisioned BLE passkey to control who can change persistent settings.
+  Keep Station G2 KISS TCP on trusted networks because it permits RF traffic.
 
 GPNG's panel is not implemented by this firmware change. This document is the
 handoff specification for its implementation.
@@ -186,4 +187,4 @@ of invalid/unsafe commands were tested on Heltec V4 (COM5). LilyGo T3 V1.6.1
 chunked configuration reads, with stable free heap and no RF transmissions.
 Native tests cover
 BLE reply routing, RAK3112 asynchronous sensor replies, escaping and truncation.
-Live TCP and BLE configuration exchanges still require hardware/client testing.
+Live BLE configuration exchanges still require hardware/client testing.

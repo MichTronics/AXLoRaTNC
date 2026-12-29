@@ -52,7 +52,7 @@ bool validPasskey(const char* passkey) {
   for (size_t i = 0; i < 6; ++i) {
     if (passkey[i] < '0' || passkey[i] > '9') return false;
   }
-  return true;
+  return strcmp(passkey, "004750") != 0;
 }
 
 }
@@ -64,16 +64,27 @@ void BleKiss::begin() {
     return;
   }
   const bool requestedEnabled = prefs.getBool("enabled", false);
-  if (prefs.getString("passkey", passkey_, sizeof(passkey_)) != 6 ||
-      !validPasskey(passkey_)) {
-    memcpy(passkey_, "004750", sizeof(passkey_));
-  }
+  // Arduino-ESP32's buffer overload returns the byte count including NUL.
+  const bool hasPasskey = prefs.getString("passkey", passkey_, sizeof(passkey_)) == sizeof(passkey_) &&
+                          validPasskey(passkey_);
+  resetBonds_ = prefs.getBool("reset_bonds", true);
   prefs.end();
+  if (!hasPasskey) {
+    passkey_[0] = '\0';
+    if (requestedEnabled) {
+      if (!saveEnabled(false)) LOG_ERR("could not save disabled BLE setting");
+      LOG_WARN("Set a device passkey from the USB console before enabling BLE");
+    }
+    return;
+  }
   portENTER_CRITICAL(&mux_);
   requestedEnabled_ = requestedEnabled;
   portEXIT_CRITICAL(&mux_);
   if (requestedEnabled && !start()) {
-    LOG_ERR("BLE startup failed; check Wi-Fi state and restart");
+    portENTER_CRITICAL(&mux_);
+    requestedEnabled_ = false;
+    portEXIT_CRITICAL(&mux_);
+    LOG_ERR("BLE startup failed; check console and retry ble on");
   }
 }
 
@@ -88,7 +99,7 @@ bool BleKiss::wifiIsOff() const {
   return mode == WIFI_MODE_NULL;
 }
 
-bool BleKiss::configureSecurity() {
+void BleKiss::configureSecurity() {
   uint32_t passkey = 0;
   for (size_t i = 0; i < 6; ++i) passkey = passkey * 10U + (passkey_[i] - '0');
   NimBLEDevice::setSecurityAuth(true, true, true);
@@ -97,11 +108,26 @@ bool BleKiss::configureSecurity() {
   ble_hs_cfg.sm_sc_only = 1;
   ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
   ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+}
+
+bool BleKiss::applyPendingPasskey() {
+  if (!resetBonds_) return true;
+  if (!clearBonds()) return false;
+  Preferences prefs;
+  if (!prefs.begin("axlora_ble", false) || !prefs.putBool("reset_bonds", false)) {
+    LOG_ERR("Could not save BLE bond reset; advertising stays off");
+    return false;
+  }
+  prefs.end();
+  resetBonds_ = false;
+  configureSecurity();
   return true;
 }
 
 bool BleKiss::start() {
+  if (!validPasskey(passkey_)) return false;
   if (started_) {
+    if (!applyPendingPasskey()) return false;
     maybeStartAdvertising();
     return true;
   }
@@ -174,6 +200,7 @@ bool BleKiss::start() {
   }
   started_ = true;
   serviceReady_ = true;
+  if (!applyPendingPasskey()) return false;
   LOG_INFO("BLE KISS starting (NimBLE)");
   maybeStartAdvertising();
   return true;
@@ -381,7 +408,7 @@ int BleKiss::onAccess(uint16_t conn, uint16_t handle, ble_gatt_access_ctxt* cont
 void BleKiss::maybeStartAdvertising() {
   bool shouldStart = false;
   portENTER_CRITICAL(&mux_);
-  if (requestedEnabled_ && serviceReady_ && !connected_ && !advertising_) {
+  if (requestedEnabled_ && serviceReady_ && !resetBonds_ && !connected_ && !advertising_) {
     advertising_ = true;
     shouldStart = true;
   }
@@ -675,6 +702,10 @@ bool BleKiss::saveEnabled(bool enabled) {
 bool BleKiss::savePasskey(const char* passkey) {
   Preferences prefs;
   if (!prefs.begin("axlora_ble", false)) return false;
+  // Persist the reset before changing the passkey so a reboot cannot retain
+  // a bond made with an earlier passkey after the setting changes.
+  if (!prefs.putBool("reset_bonds", true)) return false;
+  resetBonds_ = true;
   const bool saved = prefs.putString("passkey", passkey) == 6;
   prefs.end();
   return saved;
@@ -729,6 +760,10 @@ bool BleKiss::command(const char* args) {
     return true;
   }
   if (strcmp(args, "on") == 0) {
+    if (!validPasskey(passkey_)) {
+      Serial.println("ERROR: set a device passkey with ble passkey before enabling BLE");
+      return false;
+    }
     if (!wifiIsOff()) {
       Serial.println("ERROR: turn Wi-Fi off before enabling BLE");
       return false;
@@ -755,11 +790,12 @@ bool BleKiss::command(const char* args) {
   }
   if (strcmp(args, "off") == 0) {
     portENTER_CRITICAL(&mux_);
+    const bool wasEnabled = requestedEnabled_;
     requestedEnabled_ = false;
     portEXIT_CRITICAL(&mux_);
     if (!saveEnabled(false)) {
       portENTER_CRITICAL(&mux_);
-      requestedEnabled_ = true;
+      requestedEnabled_ = wasEnabled;
       portEXIT_CRITICAL(&mux_);
       Serial.println("ERROR: could not save BLE setting");
       return false;
@@ -781,14 +817,14 @@ bool BleKiss::command(const char* args) {
   if (strncmp(args, "passkey ", 8) == 0) {
     const char* value = args + 8;
     if (!validPasskey(value)) {
-      Serial.println("ERROR: passkey must be exactly six decimal digits");
+      Serial.println("ERROR: choose six decimal digits other than the old factory passkey");
       return false;
     }
     portENTER_CRITICAL(&mux_);
-    const bool connected = connected_;
+    const bool enabledOrConnected = requestedEnabled_ || connected_;
     portEXIT_CRITICAL(&mux_);
-    if (connected) {
-      Serial.println("ERROR: disconnect the BLE client before changing the passkey");
+    if (enabledOrConnected) {
+      Serial.println("ERROR: turn BLE off and disconnect before changing the passkey");
       return false;
     }
     if (!savePasskey(value)) {
@@ -796,16 +832,7 @@ bool BleKiss::command(const char* args) {
       return false;
     }
     memcpy(passkey_, value, sizeof(passkey_));
-    if (started_ && !configureSecurity()) {
-      Serial.println("ERROR: passkey saved but BLE security update failed; restart");
-      return false;
-    }
-    if (started_ && !clearBonds()) return false;
-    if (!started_) {
-      Serial.println("BLE passkey saved; clear old bonds after enabling BLE");
-      return true;
-    }
-    Serial.println("BLE passkey changed; pair again using the new passkey");
+    Serial.println("BLE passkey saved; ble on clears old bonds before pairing");
     return true;
   }
   if (strcmp(args, "bonds clear") == 0) return clearBonds();

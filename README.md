@@ -88,7 +88,7 @@ KISS TCP has no authentication and permits RF transmission.
 This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or MeshCore packet protocol. Radio peers must use compatible AXLoRaTNC framing and radio settings.
 
 AXLoRaTNC also supports a versioned KISS control extension for configuration
-without leaving KISS. See the [GPNG integration specification](docs/kiss-control-gpng.md)
+over USB serial or authenticated BLE without leaving KISS. See the [GPNG integration specification](docs/kiss-control-gpng.md)
 for discovery, `config get`/`set`, safe console commands and framed replies.
 
 ### RAK3112
@@ -97,7 +97,8 @@ Build with `pio run -e rak3112` or `pio run -e rak3112_relay` for the standalone
 digipeater. Upload with `pio run -e rak3112 -t upload --upload-port COM13`
 (replace COM13 with the device's port). PlatformIO uses the ESP ROM bootloader
 without the esptool stub because the stub lost communication on the tested
-board. Browser flashing has not been tested.
+board. The web flasher offers RAK3112 firmware downloads and points to
+PlatformIO for installation.
 
 The TNC booted, initialized the radio, responded to KISS and WA8DED commands,
 and reported a successful transmission into a dummy load. RF reception,

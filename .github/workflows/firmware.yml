@@ -3,6 +3,8 @@ name: Firmware Build & Deploy
 on:
   push:
     branches: [main]          # → dev channel build
+  pull_request:
+    branches: [main]
   release:
     types: [published]        # → stable channel build
   workflow_dispatch:
@@ -11,13 +13,13 @@ on:
         description: "Version label (default: short SHA)"
         required: false
 
-# Serialise gh-pages writes so concurrent runs don't overwrite each other.
+# Keep validation runs separate from the queue that publishes to gh-pages.
 concurrency:
-  group: gh-pages-deploy
-  cancel-in-progress: false
+  group: ${{ (github.event_name == 'release' || github.ref == 'refs/heads/main') && 'gh-pages-deploy' || format('firmware-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write   # push to gh-pages branch + upload release assets
+  contents: read
 
 jobs:
   # ── 1. Build each board variant in parallel ──────────────────────────────
@@ -33,6 +35,7 @@ jobs:
           - env: heltec_v4
           - env: HTIT-WB32LAF
           - env: tbeam
+          - env: tbeam_supreme_433
           - env: lilygo_t3_v161
           - env: station_g2
           - env: rak3112
@@ -49,6 +52,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/cache@v4
         with:
@@ -91,8 +96,11 @@ jobs:
   # ── 2. Generate manifests, upload release assets, deploy to gh-pages ─────
   deploy:
     name: Deploy
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4

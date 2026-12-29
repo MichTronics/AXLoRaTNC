@@ -78,12 +78,7 @@ void Tnc::replyKissControl(KissSource source, uint8_t operation, uint16_t id,
         }
         if (sent < encodedLen) delay(1);
       }
-    } else if (source == KissSource::Tcp) {
-#if defined(AXLORA_VARIANT_STATION_G2)
-      if (!wifiKiss_.active()) return;
-      wifiKiss_.sendFrame(encoded, encodedLen);
-#endif
-    } else {
+    } else if (source == KissSource::Ble) {
 #if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
       if (!bleKiss_.active()) return;
       bleKiss_.sendFrame(encoded, encodedLen);
@@ -95,6 +90,8 @@ void Tnc::replyKissControl(KissSource source, uint8_t operation, uint16_t id,
 }
 
 void Tnc::handleKissControl(const ax25::KissFrame& frame, KissSource source) {
+  // The KISS TCP data transport has no administrator authentication.
+  if (source == KissSource::Tcp) return;
   // Unknown vendors and ports are ignored, never interpreted as radio data.
   if (frame.port != 0 || frame.len < headerSize ||
       memcmp(frame.data, signature, sizeof(signature) - 1) != 0) return;

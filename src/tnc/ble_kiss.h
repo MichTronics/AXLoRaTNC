@@ -40,7 +40,8 @@ class BleKiss {
   int onAccess(uint16_t conn, uint16_t handle, ble_gatt_access_ctxt* context);
 
   bool start();
-  bool configureSecurity();
+  void configureSecurity();
+  bool applyPendingPasskey();
   void maybeStartAdvertising();
   void resetLinkLocked();
   bool enqueue(uint8_t* queue, size_t& head, size_t& used,
@@ -61,7 +62,8 @@ class BleKiss {
   size_t txHead_ = 0;
   size_t txUsed_ = 0;
   ax25::KissDecoder decoder_;
-  char passkey_[7] = "004750";
+  char passkey_[7]{};
+  bool resetBonds_ = true;
   char deviceName_[sizeof("AXLoRaTNC-0000")]{};
   uint8_t advData_[3 + 2 + sizeof(deviceName_) - 1]{};
   ble_gatt_chr_def characteristics_[4]{};

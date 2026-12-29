@@ -42,8 +42,10 @@ verified. Gas resistance is a raw measurement, not an air-quality index.
 Display, RX LED, GPS, battery monitoring, battery protection and low-power
 sleep are not implemented for this variant. The TNC reported a successful dummy-load
 transmission; RF reception, transmitted power and relay operation have not
-been verified. Browser flashing is untested; PlatformIO upload uses the ROM
+been verified. Use `pio run -e rak3112 -t upload --upload-port <port>` for the
+TNC or substitute `rak3112_relay` for the digipeater. PlatformIO uses the ROM
 bootloader because the esptool stub lost communication on the tested board.
+The web flasher provides firmware downloads for this board.
 
 ---
 

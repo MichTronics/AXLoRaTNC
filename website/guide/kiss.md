@@ -95,18 +95,19 @@ testing. BLE is disabled by default.
 From the USB console:
 
 ```text
+ble passkey <six digits>
 ble on
 ble status
-ble passkey <six digits>
 ```
 
-In GPNG Android, scan for the `AXLoRaTNC-` device, pair and connect. The factory
-passkey is `004750`; change this shared default. The passkey is not shown in
-status. Use `ble off` to disable BLE, or `ble bonds clear` to remove bonds.
-For a fresh pairing after upgrading, forget the device in Android and run
-`ble bonds clear` on the USB console, then pair again. Both sides must forget
-their bond. Firmware does not silently erase old bonds; replacement pairing
-is refused until the modem-side bond is explicitly cleared.
+Choose a different six-digit passkey for each device. BLE requires a configured
+passkey and rejects the old shared factory code. In GPNG Android, scan for the
+`AXLoRaTNC-` device and enter the new passkey when pairing.
+To change the passkey, run `ble off`, disconnect the client, set the passkey on
+the USB console, then run `ble on`. The first enable after upgrading from the
+shared-code firmware or saving a passkey clears the modem's old bonds before
+advertising. Forget the device in Android and pair again. For stale bonds,
+use `ble bonds clear` on the USB console and forget the device in Android.
 Relay firmware does not include BLE KISS. ESP32 DevKit V1 and T-Beam builds
 remain non-BLE. The standard `lilygo_t3_v161` build includes BLE and fits by
 allocating the full TNC from heap at
