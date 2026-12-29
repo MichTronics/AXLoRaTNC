@@ -282,6 +282,7 @@ dd a:not([href]) {
 }
 #availability,
 .warning,
+#rak-flash-status,
 #sensecap-flash-status {
   font-size: 13px;
   margin: 12px 0;

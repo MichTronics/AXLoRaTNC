@@ -97,8 +97,9 @@ Build with `pio run -e rak3112` or `pio run -e rak3112_relay` for the standalone
 digipeater. Upload with `pio run -e rak3112 -t upload --upload-port COM13`
 (replace COM13 with the device's port). PlatformIO uses the ESP ROM bootloader
 without the esptool stub because the stub lost communication on the tested
-board. The web flasher offers RAK3112 firmware downloads and points to
-PlatformIO for installation.
+board. The [web flasher](https://michtronics.github.io/AXLoRaTNC/flash/) also
+uses the ESP ROM bootloader for RAK3112 uploads in desktop Chrome and Edge.
+Select the dev channel if the stable build only offers downloads.
 
 The TNC booted, initialized the radio, responded to KISS and WA8DED commands,
 and reported a successful transmission into a dummy load. RF reception,

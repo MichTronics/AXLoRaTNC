@@ -82,6 +82,10 @@ jobs:
             cp .pio/build/sensecap_solar/firmware.zip staging/AXLoRaTNC-sensecap_solar-dfu.zip
             exit 0
           fi
+          if [[ "${{ matrix.env }}" == rak3112* ]]; then
+            cp ".pio/build/${{ matrix.env }}/"{bootloader,partitions,boot_app0,firmware}.bin staging/
+            exit 0
+          fi
           for f in firmware.bin bootloader.bin partitions.bin; do
             src=".pio/build/${{ matrix.env }}/$f"
             [ -f "$src" ] && cp "$src" staging/ || true
@@ -183,7 +187,7 @@ jobs:
         run: |
           cd website
           npm install
-          node ../test/test_manager.mjs
+          node --test ../test/test_manager.mjs ../test/test_rak_flasher.mjs
           npm run build
 
       # ── Get current gh-pages state (partial-update pattern) ──────────────

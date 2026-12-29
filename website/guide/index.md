@@ -42,10 +42,25 @@ verified. Gas resistance is a raw measurement, not an air-quality index.
 Display, RX LED, GPS, battery monitoring, battery protection and low-power
 sleep are not implemented for this variant. The TNC reported a successful dummy-load
 transmission; RF reception, transmitted power and relay operation have not
-been verified. Use `pio run -e rak3112 -t upload --upload-port <port>` for the
-TNC or substitute `rak3112_relay` for the digipeater. PlatformIO uses the ROM
-bootloader because the esptool stub lost communication on the tested board.
-The web flasher provides firmware downloads for this board.
+been verified.
+
+### Flash a RAK3112 via USB
+
+Open the [web flasher](/flash/) in desktop Chrome or Edge. Select **RAK3112**
+and choose the TNC or digipeater profile. Choose the dev channel if the stable
+build only offers downloads. Click **Flash RAK3112 via USB** and select the board.
+The uploader writes and verifies the images through the ESP32-S3 ROM bootloader
+at 115200 baud. It leaves the settings partition in place.
+
+If the board fails to connect, close other serial programs. To enter ROM
+download mode manually, hold **BOOT** (GPIO0) low while pressing **RESET**,
+then release BOOT and retry. On bases without a BOOT button, use the BOOT0
+pin identified in the board's pinout. If the board stays in download mode
+after the upload, release BOOT and press **RESET** again.
+
+PlatformIO also uses the ROM bootloader. Run
+`pio run -e rak3112 -t upload --upload-port <port>` for the TNC, or use
+`rak3112_relay` for the digipeater.
 
 ---
 

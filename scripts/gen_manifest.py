@@ -71,6 +71,10 @@ def build_manifest(env: str, info: dict, version: str, fw_dir: Path) -> dict:
         parts.append({"path": "bootloader.bin", "offset": info["bootloader_offset"]})
     if partitions.exists():
         parts.append({"path": "partitions.bin", "offset": 0x8000})
+    if env in {"rak3112", "rak3112_relay"}:
+        if not (fw_dir / "boot_app0.bin").is_file():
+            raise FileNotFoundError(f"Missing OTA selection image for {env}")
+        parts.append({"path": "boot_app0.bin", "offset": 0xE000})
     if firmware.exists():
         parts.append({"path": "firmware.bin",   "offset": 0x10000})
 
