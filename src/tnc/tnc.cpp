@@ -19,6 +19,12 @@
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
 #include "variant/sensecap_solar_power.h"
 #endif
+#if defined(AXLORA_VARIANT_RAK3112)
+#include "variant/rak3112_sensors.h"
+#endif
+#include "console_output.h"
+#undef Serial
+#define Serial axlora::tnc::consoleOutput()
 
 #ifndef AXLORATNC_TRACE_LINFBB
 #define AXLORATNC_TRACE_LINFBB 0
@@ -240,6 +246,9 @@ void Tnc::begin(const char* callsign) {
 #if defined(AXLORA_VARIANT_STATION_G2)
   wifiKiss_.begin();
 #endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  bleKiss_.begin();
+#endif
 }
 
 void Tnc::beginLink(uint8_t chIdx, const ax25::Address& local) {
@@ -287,8 +296,46 @@ void Tnc::loop(bool radioReady) {
   pollRawTx(radioReady);
   serviceHeldKiss();
   serviceSerial();
+#if defined(AXLORA_VARIANT_RAK3112)
+  variant::wisblock::Environment environment{};
+  const auto sensorResult = variant::wisblock::pollEnvironment(environment);
+  if (controlEnvironmentPending_) {
+    char text[192]{};
+    if (sensorResult == variant::wisblock::Result::Ok) {
+      snprintf(text, sizeof(text),
+               "environment temperature=%.2f C humidity=%.2f %% pressure=%.2f hPa",
+               static_cast<double>(environment.temperatureC),
+               static_cast<double>(environment.humidityPercent),
+               static_cast<double>(environment.pressureHpa));
+      const size_t length = strlen(text);
+      if (environment.gasOhms != 0) {
+        snprintf(text + length, sizeof(text) - length, " gas=%lu ohm\n",
+                 static_cast<unsigned long>(environment.gasOhms));
+      } else {
+        snprintf(text + length, sizeof(text) - length, " gas=unavailable\r\n");
+      }
+      completeKissEnvironment(text);
+    } else if (sensorResult == variant::wisblock::Result::IoError) {
+      completeKissEnvironment("environment: sensor read failed\r\n");
+    }
+  } else if (serialMode_ == SerialMode::Console) {
+    if (sensorResult == variant::wisblock::Result::Ok) {
+      Serial.printf("environment temperature=%.2f C humidity=%.2f %% pressure=%.2f hPa",
+                    static_cast<double>(environment.temperatureC),
+                    static_cast<double>(environment.humidityPercent),
+                    static_cast<double>(environment.pressureHpa));
+      if (environment.gasOhms != 0) {
+        Serial.printf(" gas=%lu ohm\n", static_cast<unsigned long>(environment.gasOhms));
+      } else {
+        Serial.println(" gas=unavailable");
+      }
+    } else if (sensorResult == variant::wisblock::Result::IoError) {
+      Serial.println("environment: sensor read failed");
+    }
+  }
+#endif
 #if defined(AXLORA_VARIANT_STATION_G2)
-  bool allowTcpClient = serialMode_ == SerialMode::Console;
+  bool allowTcpClient = serialMode_ == SerialMode::Console && !kissBleActive();
   for (const ChannelState& channel : channels_) {
     if (channel.link.state() != ax25::LinkState::Disconnected) allowTcpClient = false;
   }
@@ -297,7 +344,24 @@ void Tnc::loop(bool radioReady) {
     if (kissHeld_) break;
     ax25::KissFrame frame{};
     if (!wifiKiss_.readFrame(frame)) break;
-    handleKiss(frame, true);
+    handleKiss(frame, KissSource::Tcp);
+  }
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  bool allowBleClient = serialMode_ == SerialMode::Console && !kissTcpActive();
+  uint8_t bleBusyReason = allowBleClient ? 0 : 1;
+  for (const ChannelState& channel : channels_) {
+    if (channel.link.state() != ax25::LinkState::Disconnected) {
+      allowBleClient = false;
+      bleBusyReason = 2;
+    }
+  }
+  bleKiss_.loop(allowBleClient, bleBusyReason);
+  for (uint8_t count = 0; count < 4 && bleKiss_.active(); ++count) {
+    if (kissHeld_) break;
+    ax25::KissFrame frame{};
+    if (!bleKiss_.readFrame(frame)) break;
+    handleKiss(frame, KissSource::Ble);
   }
 #endif
   serviceLoopbackTx();
@@ -627,8 +691,9 @@ void Tnc::finishRawTx(radio::Result result) {
     // the same serial stream belongs to the host protocol and raw KISS bytes would
     // force clients such as LinFBB to resync before seeing pending events.
   #if !defined(AXLORA_RELAY)
-    if (serialMode_ == SerialMode::Console && !kissTcpActive() && tx.len >= 2) {
-      emitKissData(tx.data, tx.len - 2);
+    if (serialMode_ == SerialMode::Console && !kissTcpActive() &&
+        !kissBleActive() && tx.len >= 2) {
+      emitKissData(tx.data, tx.len - 2, true);
     }
 #endif
     if (tx.chIdx < CHANNEL_COUNT) {
@@ -754,15 +819,15 @@ void Tnc::serviceRadio() {
                    static_cast<unsigned>(frame.pid),
                    static_cast<unsigned>(frame.infoLen));
     }
-    const bool tcpOwnsReceive = kissTcpActive();
+    const bool networkOwnsReceive = kissTcpActive() || kissBleActive();
     if (
   #if !defined(AXLORA_RELAY)
         serialMode_ == SerialMode::Console ||
 #endif
-        serialMode_ == SerialMode::Kiss || tcpOwnsReceive) {
+        serialMode_ == SerialMode::Kiss || networkOwnsReceive) {
       emitKissData(rx.data, rx.len - 2);
     }
-    if (serialMode_ == SerialMode::Kiss || tcpOwnsReceive) return;
+    if (serialMode_ == SerialMode::Kiss || networkOwnsReceive) return;
     if (decoded) {
       // Detect APRS (UI, PID=0xF0) and log parsed content
       if (ax25::kind(frame.control) == ax25::FrameKind::U &&
@@ -970,6 +1035,9 @@ void Tnc::serviceSerial() {
       line_[linePos_++] = static_cast<char>(b);
       // Manager requests may contain a Wi-Fi password.
       if (linePos_ >= 7 && strncmp(line_, "config ", 7) == 0) continue;
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+      if (linePos_ >= 12 && strncmp(line_, "ble passkey ", 12) == 0) continue;
+#endif
 #if defined(AXLORA_VARIANT_STATION_G2)
       // Do not echo Wi-Fi credentials to the USB terminal.
       if (linePos_ < 5 || strncmp(line_, "wifi ", 5) != 0)
@@ -982,16 +1050,24 @@ void Tnc::serviceSerial() {
   }
 }
 
-void Tnc::handleKiss(const ax25::KissFrame& frame, bool fromTcp) {
-  // TAPR KISS "Return" (C0 FF C0): leave KISS for the command console.
+void Tnc::handleKiss(const ax25::KissFrame& frame, KissSource source) {
+  if (frame.command == ax25::KissCommand::AxLoRaControl) {
+    handleKissControl(frame, source);
+    return;
+  }
+  // TAPR KISS Return closes only the originating network transport.
   if (frame.port == 0x0F && static_cast<uint8_t>(frame.command) == 0x0F) {
+    if (source == KissSource::Ble) {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+      bleKiss_.closeClient();
+#endif
+      return;
+    }
 #if defined(AXLORA_VARIANT_STATION_G2)
-    if (fromTcp) {
+    if (source == KissSource::Tcp) {
       wifiKiss_.closeClient();
       return;
     }
-#else
-    (void)fromTcp;
 #endif
     setSerialMode(SerialMode::Console);
     return;
@@ -1069,7 +1145,8 @@ void Tnc::handleKiss(const ax25::KissFrame& frame, bool fromTcp) {
   }
 }
 
-void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len) {
+void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len, bool consoleOnly) {
+  (void)consoleOnly;
   ax25::KissFrame kissFrame{};
   kissFrame.command = ax25::KissCommand::Data;
   kissFrame.len = len > sizeof(kissFrame.data) ? sizeof(kissFrame.data) : len;
@@ -1078,8 +1155,15 @@ void Tnc::emitKissData(const uint8_t* frameNoFcs, size_t len) {
   size_t encodedLen = 0;
   if (ax25::encodeKiss(kissFrame, encoded, sizeof(encoded), encodedLen)) {
 #if defined(AXLORA_VARIANT_STATION_G2)
-    if (wifiKiss_.active()) {
+    if (!consoleOnly && wifiKiss_.active()) {
       wifiKiss_.sendFrame(encoded, encodedLen);
+      ++kissOutFrames_;
+      return;
+    }
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+    if (!consoleOnly && bleKiss_.active()) {
+      bleKiss_.sendFrame(encoded, encodedLen);
       ++kissOutFrames_;
       return;
     }
@@ -1114,6 +1198,13 @@ void Tnc::handleConsoleLine(char* line) {
 #if defined(AXLORA_VARIANT_STATION_G2)
   if (strcmp(line, "wifi") == 0 || strncmp(line, "wifi ", 5) == 0) {
     wifiKiss_.command(line + (line[4] == ' ' ? 5 : 4));
+    memset(line, 0, sizeof(line_));
+    return;
+  }
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  if (strcmp(line, "ble") == 0 || strncmp(line, "ble ", 4) == 0) {
+    bleKiss_.command(line + (line[3] == ' ' ? 4 : 3));
     memset(line, 0, sizeof(line_));
     return;
   }
@@ -1157,14 +1248,59 @@ void Tnc::handleConsoleLine(char* line) {
 #endif
     Serial.println("          node [on|off|alias|ident|interval|broadcast]");
     Serial.println("          nodes, routes");
+#if defined(AXLORA_VARIANT_RAK3112)
+    Serial.println("          environment, rtc [set YYYY-MM-DD HH:MM:SS] (UTC)");
+#endif
     Serial.println("          KISS ON (enter KISS; binary C0 FF C0 returns to console)");
 #if defined(AXLORA_VARIANT_STATION_G2)
     Serial.println("          wifi [status|off|sta|ap|ssid <name>|password <value>|password clear]");
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+    Serial.println("          ble [status|on|off|passkey <6 digits>|bonds clear]");
 #endif
 
   } else if (strcmp(cmd, "info") == 0) {
     printInfo();
 
+#if defined(AXLORA_VARIANT_RAK3112)
+  } else if (strcmp(cmd, "environment") == 0) {
+    if (strtok(nullptr, " ") != nullptr) {
+      Serial.println("usage: environment");
+    } else {
+      const auto result = variant::wisblock::startEnvironment();
+      if (result == variant::wisblock::Result::Pending) Serial.println("environment: reading");
+      else if (result == variant::wisblock::Result::Busy) Serial.println("environment: already reading");
+      else Serial.println("environment: sensor unavailable");
+    }
+
+  } else if (strcmp(cmd, "rtc") == 0) {
+    const char* action = strtok(nullptr, " ");
+    variant::wisblock::DateTime time{};
+    if (action == nullptr) {
+      const auto result = variant::wisblock::readClock(time);
+      if (result == variant::wisblock::Result::Ok) {
+        Serial.printf("rtc=%04u-%02u-%02u %02u:%02u:%02u UTC\n",
+                      time.year, time.month, time.day, time.hour, time.minute, time.second);
+      } else if (result == variant::wisblock::Result::Unset) {
+        Serial.println("rtc: time not set");
+      } else if (result == variant::wisblock::Result::Invalid) {
+        Serial.println("rtc: invalid stored time");
+      } else {
+        Serial.println("rtc: unavailable");
+      }
+    } else if (strcmp(action, "set") == 0) {
+      const char* text = skipSpaces(strtok(nullptr, ""));
+      if (!variant::wisblock::parseDateTime(text, time)) {
+        Serial.println("usage: rtc set YYYY-MM-DD HH:MM:SS (UTC, years 2000-2099)");
+      } else if (variant::wisblock::setClock(time) == variant::wisblock::Result::Ok) {
+        Serial.println("rtc: time set");
+      } else {
+        Serial.println("rtc: setting time failed");
+      }
+    } else {
+      Serial.println("usage: rtc [set YYYY-MM-DD HH:MM:SS] (UTC)");
+    }
+#endif
   #if defined(AXLORA_RELAY)
   } else if (strcmp(cmd, "manager") == 0) {
     const char* value = skipSpaces(strtok(nullptr, ""));
@@ -1349,7 +1485,7 @@ void Tnc::handleConsoleLine(char* line) {
       }
     } else if (strcmp(sub, "power") == 0 || strcmp(sub, "pwr") == 0) {
       char* val = strtok(nullptr, " ");
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
       char* end = nullptr;
       const long power = val ? strtol(val, &end, 10) : 0;
       if (!val || end == val || *end != '\0' || power < -9 || power > variant::MAX_TX_POWER_DBM) {
@@ -1811,6 +1947,12 @@ bool Tnc::connect(uint8_t chIdx, const char* destination) {
 }
 
 bool Tnc::connectChannel(uint8_t chIdx, const ax25::Address& destination) {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  if (bleKiss_.active()) {
+    LOG_WARN("local connection rejected: BLE KISS owns the radio");
+    return false;
+  }
+#endif
   if (kissTcpActive()) {
     LOG_WARN("local connection rejected: KISS TCP owns the radio");
     return false;
@@ -4029,7 +4171,7 @@ void Tnc::loadSettings() {
     baudDed_  = readSerialBaud(prefs, "baud_ded");
     prefs.end();
   }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
   if (radioConfig_.powerDbm < -9 || radioConfig_.powerDbm > variant::MAX_TX_POWER_DBM) {
     LOG_WARN("saved radio power outside board limits; using default");
     radioConfig_.powerDbm = variant::DEFAULT_TX_POWER_DBM;
@@ -4180,6 +4322,12 @@ void Tnc::saveSerialMode(SerialMode /*mode*/) {
 }
 
 void Tnc::setSerialMode(SerialMode mode) {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  if (mode != SerialMode::Console && bleKiss_.active()) {
+    LOG_WARN("USB host taking over from BLE KISS");
+    bleKiss_.closeClient();
+  }
+#endif
 #if defined(AXLORA_VARIANT_STATION_G2)
   if (mode != SerialMode::Console && wifiKiss_.active()) {
     LOG_WARN("USB host taking over from KISS TCP");

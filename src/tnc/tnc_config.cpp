@@ -3,6 +3,9 @@
 #include <ctype.h>
 #include <math.h>
 #include <string.h>
+#include "console_output.h"
+#undef Serial
+#define Serial axlora::tnc::consoleOutput()
 #if __has_include("axlora_build.h")
 #include "axlora_build.h"
 #endif

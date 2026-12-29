@@ -5,7 +5,7 @@
 #include "util/timer.h"
 #include "util/log.h"
 
-#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HTIT_WB32LAF)
+#if defined(AXLORA_VARIANT_DEVKITV1_E22) || defined(AXLORA_VARIANT_HELTEC_V3) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_TBEAM_SUPREME_433) || defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HTIT_WB32LAF) || defined(AXLORA_VARIANT_RAK3112)
 
 namespace axlora::radio {
 namespace {
@@ -49,7 +49,7 @@ class Sx1262Driver final : public LoRaDriver<SX1262> {
       LOG_ERR("SX1262 init failed: %d", state);
       return Result::HardwareError;
     }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
     int16_t configState = radio_.setCurrentLimit(variant::DEFAULT_CURRENT_LIMIT_MA);
     if (configState == RADIOLIB_ERR_NONE) {
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
@@ -83,7 +83,7 @@ class Sx1262Driver final : public LoRaDriver<SX1262> {
       radio_.setRfSwitchPins(radioLibPin(variant::PIN_RADIO_RXEN),
                              radioLibPin(variant::PIN_RADIO_TXEN));
     }
-#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4)
+#if defined(AXLORA_VARIANT_STATION_G2) || defined(AXLORA_VARIANT_SENSECAP_SOLAR) || defined(AXLORA_VARIANT_HELTEC_V4) || defined(AXLORA_VARIANT_RAK3112)
     configState = radio_.setCRC(true);
     if (configState != RADIOLIB_ERR_NONE) {
       LOG_ERR("SX1262 CRC configuration failed: %d", configState);

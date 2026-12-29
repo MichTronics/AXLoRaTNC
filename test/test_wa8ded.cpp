@@ -11,6 +11,11 @@
 using namespace axlora;
 
 namespace axlora::tnc {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+extern bool testBleActive;
+extern bool testBleActivateAfterCheck;
+extern std::vector<uint8_t> testBleOutput;
+#endif
 struct TncTestAccess {
   static void hostmode(Tnc& modem) {
     modem.serialMode_ = SerialMode::Wa8ded;
@@ -33,6 +38,9 @@ struct TncTestAccess {
     return modem.enqueueDedEvent(channel, code, data, len);
   }
   static void kiss(Tnc& modem, const ax25::KissFrame& frame) { modem.handleKiss(frame); }
+  static void controlBle(Tnc& modem, const ax25::KissFrame& frame) {
+    modem.handleKiss(frame, KissSource::Ble);
+  }
   static void enableTransmit(Tnc& modem) { modem.dedTxEnabled_ = true; }
   static ax25::LinkLayer& link(Tnc& modem, uint8_t channel) { return modem.channels_[channel].link; }
   static void kissMode(Tnc& m) { m.serialMode_ = SerialMode::Kiss; m.dedTxEnabled_ = true; }
@@ -41,6 +49,15 @@ struct TncTestAccess {
   static bool held(Tnc& m) { return m.kissHeld_; }
   static uint64_t airtime(Tnc& m) { return m.dutyWindow_.usage(m.dutyNowMs(), m.dutyCyclePpm_).usedUs; }
   static void rawService(Tnc& modem) { modem.serviceRawTx(true); }
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  static void finishRaw(Tnc& modem, const uint8_t* data, size_t len, radio::Result result) {
+    assert(len <= sizeof(modem.activeTx_.data));
+    memcpy(modem.activeTx_.data, data, len);
+    modem.activeTx_.len = len;
+    modem.activeTx_.chIdx = 0xff;
+    modem.finishRawTx(result);
+  }
+#endif
   static void fullDuplex(Tnc& modem) { modem.kissParams_.fullDuplex = 1; }
   static bool raw(Tnc& modem, const uint8_t* data, size_t len) {
     return modem.enqueueRawTx(data, len, 0);
@@ -53,6 +70,19 @@ struct TncTestAccess {
   }
   static void console(Tnc& modem, char* text) { modem.handleConsoleLine(text); }
   static void heard(Tnc& modem, const ax25::Frame& frame) { modem.observeHeard(frame, -90, 8); }
+  static void fillControlRoutes(Tnc& modem) {
+    for (auto& heard : modem.mheard_) if (heard.active) heard.frames = UINT32_MAX;
+    for (uint8_t i = 0; i < modem.mailbox_.maxMessages(); ++i) {
+      assert(modem.mailbox_.post("LONGDX-15", "LONGDX-15", "Test message"));
+    }
+    for (auto& route : modem.netromRoutes_) {
+      route.active = true;
+      strcpy(route.alias, "LONGDX");
+      assert(ax25::parseAddress("LONGDX-15", route.node));
+      assert(ax25::parseAddress("LONGDX-15", route.heardFrom));
+      route.quality = 255;
+    }
+  }
   static void updateUptime(Tnc& modem) { modem.updateUptime(); }
 #if !defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   static void nodeLine(Tnc& modem, const char* text) { modem.handleNodeLine(0, text); }
@@ -1637,6 +1667,206 @@ static std::string consoleRequest(tnc::Tnc& station, std::string request) {
   return std::string(Serial.output.begin(), Serial.output.end());
 }
 
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+static void testBleTransmitEcho() {
+  using Access = tnc::TncTestAccess;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+
+  ax25::Frame frame{};
+  assert(ax25::parseAddress("N1SRC", frame.source));
+  assert(ax25::parseAddress("N1DST", frame.destination));
+  frame.control = ax25::makeU(ax25::UFrameType::UI, false);
+  frame.pid = ax25::PID_NO_LAYER3;
+  frame.info[0] = 'X';
+  frame.infoLen = 1;
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(frame, packet.data, sizeof(packet.data), packet.len, true));
+
+  tnc::testBleActive = true;
+  tnc::testBleOutput.clear();
+  Serial.output.clear();
+  Access::finishRaw(station, packet.data, packet.len, radio::Result::Ok);
+  assert(tnc::testBleOutput.empty());
+  assert(Serial.output.empty());
+
+  radio::testRadio.packets.push_back(packet);
+  Access::receive(station);
+  ax25::KissDecoder decoder;
+  ax25::KissFrame received{};
+  bool complete = false;
+  for (uint8_t byte : tnc::testBleOutput) complete |= decoder.feed(byte, received);
+  assert(complete && received.len == packet.len - 2);
+  assert(memcmp(received.data, packet.data, received.len) == 0);
+
+  tnc::testBleActive = false;
+  tnc::testBleOutput.clear();
+  Serial.output.clear();
+  Access::finishRaw(station, packet.data, packet.len, radio::Result::Ok);
+  decoder.reset();
+  complete = false;
+  for (uint8_t byte : Serial.output) complete |= decoder.feed(byte, received);
+  assert(complete && received.len == packet.len - 2);
+  assert(memcmp(received.data, packet.data, received.len) == 0);
+  assert(tnc::testBleOutput.empty());
+
+  // BLE may acquire ownership on its callback thread after the console check.
+  tnc::testBleActivateAfterCheck = true;
+  Serial.output.clear();
+  Access::finishRaw(station, packet.data, packet.len, radio::Result::Ok);
+  assert(tnc::testBleActive && tnc::testBleOutput.empty());
+  decoder.reset();
+  complete = false;
+  for (uint8_t byte : Serial.output) complete |= decoder.feed(byte, received);
+  assert(complete && received.len == packet.len - 2);
+  tnc::testBleActive = false;
+}
+
+static void testBleOwnsIncomingConnection() {
+  using Access = tnc::TncTestAccess;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  ax25::Frame frame{};
+  assert(ax25::parseAddress("N1SRC", frame.source));
+  assert(ax25::parseAddress("N1LOC", frame.destination));
+  frame.control = ax25::makeU(ax25::UFrameType::SABM, true);
+  radio::RxPacket packet{};
+  assert(ax25::encodeFrame(frame, packet.data, sizeof(packet.data), packet.len, true));
+
+  tnc::testBleActive = true;
+  tnc::testBleOutput.clear();
+  radio::testRadio.packets.push_back(packet);
+  Access::receive(station);
+  assert(!tnc::testBleOutput.empty());
+  assert(Access::link(station, 0).state() == ax25::LinkState::Disconnected);
+  assert(Access::depth(station) == 0);
+
+  tnc::testBleActive = false;
+  radio::testRadio.packets.push_back(packet);
+  Access::receive(station);
+  assert(Access::link(station, 0).state() == ax25::LinkState::Connected);
+}
+#endif
+
+static void testKissControl() {
+  using Access = tnc::TncTestAccess;
+  Preferences::values.clear();
+  static tnc::Tnc station;
+  station.begin("N1LOC");
+  station.loop(true);
+  Access::kissMode(station);
+  ax25::KissFrame request{};
+  request.command = ax25::KissCommand::AxLoRaControl;
+  memcpy(request.data, "AXLoRaTNC", 9);
+  request.data[9] = 1;
+  request.data[10] = 1;
+  request.data[11] = 0xc0;
+  request.data[12] = 0xdb;
+  request.len = 15;
+  auto decode = [&](const std::vector<uint8_t>& bytes, uint8_t& flags) {
+    assert(!bytes.empty() && bytes.front() == ax25::KISS_FEND && bytes.back() == ax25::KISS_FEND);
+    ax25::KissDecoder decoder;
+    ax25::KissFrame reply{};
+    std::string text;
+    unsigned sequence = 0;
+    flags = 0;
+    for (uint8_t byte : bytes) {
+      if (!decoder.feed(byte, reply)) continue;
+      assert(reply.port == 0 && reply.command == ax25::KissCommand::AxLoRaControl);
+      assert(reply.len >= 15 && memcmp(reply.data, "AXLoRaTNC", 9) == 0);
+      assert(reply.data[9] == 1 && reply.data[10] == (request.data[10] | 0x80));
+      assert(reply.data[11] == 0xc0 && reply.data[12] == 0xdb && reply.data[13] == sequence++);
+      if (!text.empty()) assert(flags & 1);
+      flags = reply.data[14];
+      text.append(reinterpret_cast<char*>(reply.data + 15), reply.len - 15);
+    }
+    assert(sequence && !(flags & 1));
+    assert(Access::depth(station) == 0);
+    assert(station.quietSerialMode());
+    return text;
+  };
+  auto ask = [&](const std::string& command) {
+    request.data[10] = 2;
+    request.len = 15 + command.size();
+    memcpy(request.data + 15, command.data(), command.size());
+    Serial.output.clear();
+    Access::kiss(station, request);
+    uint8_t flags = 0;
+    const auto text = decode(Serial.output, flags);
+    return std::make_pair(text, flags);
+  };
+  Serial.output.clear();
+  Access::kiss(station, request);
+  uint8_t flags = 0;
+  assert(decode(Serial.output, flags).find("\"product\":\"AXLoRaTNC\"") != std::string::npos);
+  assert(flags == 0);
+  const auto get = ask("config get ab");
+  assert(get.first.find("@AXL ab {\"schema\":1") != std::string::npos && get.second == 0);
+  assert(ask("config set ab text \"hello\"").first.find("{\"ok\":true}") != std::string::npos);
+  assert(ask("config get ab").first.find("\"text\":\"hello\"") != std::string::npos);
+  assert(ask("config set ab sf 99").first.find("{\"error\":") != std::string::npos);
+  for (const char* command : {"mode console", "KISS ON", "config reboot ab", "sendui CQ nope",
+        "beacon now", "node broadcast", "ble off", "config set ab wifi \"off\"",
+        "config import ab password \"secret\"", "config get ab\n"}) {
+    const auto result = ask(command);
+    assert(result.second & 4);
+  }
+  ask("help");
+#if defined(AXLORA_VARIANT_RAK3112)
+  assert(ask("environment invalid").second & 4);
+  const char* environment = "environment ";
+  request.len = 15 + strlen(environment);
+  memcpy(request.data + 15, environment, strlen(environment));
+  Serial.output.clear();
+  Access::kiss(station, request);
+  assert(Serial.output.empty());
+  assert(ask("config get ab").second & 4);
+  Serial.output.clear();
+  station.loop(true);
+  assert(decode(Serial.output, flags).find("environment temperature=23.00 C") != std::string::npos);
+  assert(flags == 0);
+#endif
+  for (unsigned i = 0; i < 20; ++i) {
+    ax25::Frame heard{};
+    char call[12]{};
+    snprintf(call, sizeof(call), "TEST%u-15", i);
+    assert(ax25::parseAddress(call, heard.source));
+    assert(ax25::parseAddress("LONGDX-15", heard.destination));
+    Access::heard(station, heard);
+  }
+  Access::fillControlRoutes(station);
+  const auto longReply = ask("config monitor ab");
+  assert(longReply.first.size() == 2048 && (longReply.second & 2));
+  request.data[9] = 2;
+  Serial.output.clear();
+  Access::kiss(station, request);
+  assert(decode(Serial.output, flags).find("Unsupported version") != std::string::npos && (flags & 4));
+  request.data[9] = 1;
+  request.data[0] = 'X';
+  Serial.output.clear();
+  Access::kiss(station, request);
+  assert(Serial.output.empty() && Access::depth(station) == 0);
+  request.data[0] = 'A';
+  request.port = 1;
+  Access::kiss(station, request);
+  assert(Serial.output.empty() && Access::depth(station) == 0);
+  request.port = 0;
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  tnc::testBleActive = true;
+  tnc::testBleOutput.clear();
+  request.data[10] = 1;
+  request.len = 15;
+  Access::controlBle(station, request);
+  assert(Serial.output.empty());
+  assert(decode(tnc::testBleOutput, flags).find("AXLoRaTNC") != std::string::npos);
+  tnc::testBleActive = false;
+#endif
+  Serial.output.clear();
+  Preferences::values.clear();
+}
+
 static void testConfigProtocol() {
   Preferences::values.clear();
   static tnc::Tnc station;
@@ -1683,7 +1913,16 @@ static void testConfigProtocol() {
 }
 
 int main(int argc, char** argv) {
+  if (argc == 2 && strcmp(argv[1], "--control") == 0) {
+    testKissControl();
+    return 0;
+  }
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  testBleTransmitEcho();
+  testBleOwnsIncomingConnection();
+#endif
   testConfigProtocol();
+  testKissControl();
   testRadioModes();
   testModemTurnaround();
   std::cout << "Modem turnaround and KISS burst tests passed" << std::endl;

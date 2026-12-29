@@ -21,6 +21,7 @@ class Preferences {
   }
   void end() {}
   bool isKey(const char* key) const { return values.count(prefix + key) != 0; }
+  bool remove(const char* key) { return values.erase(prefix + key) != 0; }
   PreferenceType getType(const char* key) const {
     auto found = values.find(prefix + key);
     return found == values.end() ? PT_INVALID : found->second.type;

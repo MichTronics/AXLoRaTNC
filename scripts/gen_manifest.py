@@ -49,6 +49,11 @@ VARIANTS = {
         "name": "BQ Station G2 (SX1262)",
         "bootloader_offset": 0x0,
     },
+    "rak3112": {
+        "chip": "ESP32-S3",
+        "name": "RAK3112 (SX1262)",
+        "bootloader_offset": 0x0,
+    },
 }
 VARIANTS.update({
     f"{env}_relay": {**info, "name": f"{info['name']} Relay"}

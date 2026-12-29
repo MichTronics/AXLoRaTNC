@@ -14,19 +14,34 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 
 ## Target hardware
 
-| Variant | MCU | Radio | Build env | Status |
-|---|---|---|---|---|
-| ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested |
-| Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ✅ tested |
-| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested |
-| HTIT-WB32LAF | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested |
-| TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested |
-| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested |
-| LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested |
-| BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested |
-| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ⚠ experimental; USB flashing verified |
+| Variant | MCU | Radio | Build env | Status | BLE support |
+|---|---|---|---|---|---|
+| ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested | Excluded: RAM limit |
+| Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ✅ tested | Included; BLE untested |
+| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested | Included; GPNG tested |
+| HTIT-WB32LAF | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested | Included; BLE untested |
+| TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested | Excluded: RAM limit |
+| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested | Included; GPNG tested |
+| LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested | Included; BLE untested |
+| BQ Station G2 | ESP32-S3 | SX1262+PA | `station_g2` | ✅ tested | Included; BLE untested |
+| RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ✅ tested | Included; BLE untested |
+| Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ✅ tested | Excluded: relay only |
 
 The Seeed SenseCAP Solar firmware is intended for standalone digipeating, not as a host modem.
+
+BLE KISS is off by default and excluded from all relay builds. The RAM limit
+on the other classic ESP32 profiles refers to static memory, not hardware capability.
+The backend is NimBLE-Arduino 2.5.1; the existing GPNG BLE UUIDs, indications,
+credits and passkey protocol are unchanged. Existing devices may need re-pairing.
+`pio run -e lilygo_t3_v161` builds the standard T3 firmware with BLE included,
+without reducing radio features. It allocates the TNC from heap at startup;
+allocation
+failure disables the radio explicitly. Startup, GPNG Android pairing/connection,
+and radio RX/TX have been tested on a T3, with about 46 KiB free heap while
+connected. Long-duration traffic testing remains outstanding.
+There is no separate BLE/non-BLE T3 firmware; BLE is still disabled at runtime
+by default, and T3 relay firmware continues to exclude it.
+See the [KISS guide](website/guide/kiss.md#bluetooth-low-energy-kiss).
 
 To keep the OLED on, set `-DAXLORA_OLED_TIMEOUT_SEC=0` under `build_flags` in
 `variants/<board>/platformio.ini`, then rebuild and flash the firmware.
@@ -71,6 +86,39 @@ for GPNG setup and USB/TCP ownership. Keep port 8100 on a trusted network:
 KISS TCP has no authentication and permits RF transmission.
 
 This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or MeshCore packet protocol. Radio peers must use compatible AXLoRaTNC framing and radio settings.
+
+AXLoRaTNC also supports a versioned KISS control extension for configuration
+without leaving KISS. See the [GPNG integration specification](docs/kiss-control-gpng.md)
+for discovery, `config get`/`set`, safe console commands and framed replies.
+
+### RAK3112
+
+Build with `pio run -e rak3112` or `pio run -e rak3112_relay` for the standalone
+digipeater. Upload with `pio run -e rak3112 -t upload --upload-port COM13`
+(replace COM13 with the device's port). PlatformIO uses the ESP ROM bootloader
+without the esptool stub because the stub lost communication on the tested
+board. Browser flashing has not been tested.
+
+The TNC booted, initialized the radio, responded to KISS and WA8DED commands,
+and reported a successful transmission into a dummy load. RF reception,
+transmitted power and the relay build have not been verified on hardware.
+This experimental variant uses native USB serial at 115200 baud;
+the module's radio wiring, DIO2 RF switch and 1.8 V TCXO follow
+[Meshtastic's RAK3112 configuration](https://github.com/meshtastic/firmware/blob/develop/variants/esp32s3/rak3312/variant.h).
+GPIO46 drives the TX indicator (the green LED on compatible WisBlock
+baseboards); it was visually verified on a RAK19007. In console mode,
+`environment` reads a RAK1906 BME680 on demand. `rtc` reads a RAK12002 RTC;
+set its UTC time with `rtc set YYYY-MM-DD HH:MM:SS`. At startup, the RAK19007's
+switched 3.3 V rail on GPIO14 is enabled and the RTC is configured to charge its
+supercapacitor and switch to backup power. This also powers other modules on the
+rail. Allow the capacitor time to charge. After at least 15 minutes of
+charging, the clock retained its time through a 30-second complete power loss
+on the tested RAK12002. Longer backup duration has not been verified. Gas
+resistance is a raw measurement, not an air-quality index.
+Display, RX LED, GPS and battery monitoring are disabled. Battery protection
+and low-power sleep are not implemented.
+The default radio settings are 869.4625 MHz, 62.5 kHz, SF7, CR 4/5 and 10 dBm;
+verify the module's frequency band and local regulations before transmitting.
 
 ### SenseCAP Solar
 

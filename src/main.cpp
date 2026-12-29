@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <new>
 #include "axlora_config.h"
 #include "display/display.h"
 #include "radio/radio.h"
@@ -6,12 +7,21 @@
 #include "util/log.h"
 #include "util/timer.h"
 #include "variant/sensecap_solar_power.h"
+#if defined(AXLORA_VARIANT_RAK3112)
+#include "variant/rak3112_sensors.h"
+#endif
 
 void serviceLoop();
 
 namespace {
 
-axlora::tnc::Tnc tnc;
+#if defined(AXLORA_BLE_KISS) && defined(CONFIG_IDF_TARGET_ESP32) && !defined(AXLORA_RELAY)
+// Classic ESP32's Bluetooth controller reserves much of the static DRAM region.
+axlora::tnc::Tnc* tnc = nullptr;
+#else
+axlora::tnc::Tnc tncInstance;
+axlora::tnc::Tnc* const tnc = &tncInstance;
+#endif
 bool radioReady = false;
 bool batteryProtectionVerified = true;
 uint32_t lastRadioInitMs = 0;
@@ -50,6 +60,13 @@ void setup() {
   const size_t serialRxBufferSize = Serial.setRxBufferSize(serialRxCapacity);
 #endif
   Serial.begin(axlora::variant::SERIAL_BAUD);
+#if defined(AXLORA_BLE_KISS) && defined(CONFIG_IDF_TARGET_ESP32) && !defined(AXLORA_RELAY)
+  tnc = new (std::nothrow) axlora::tnc::Tnc;
+  if (tnc == nullptr) {
+    LOG_ERR("TNC allocation failed; radio disabled until restart");
+    return;
+  }
+#endif
 #if defined(ARDUINO_ARCH_ESP32)
   if (serialRxBufferSize != serialRxCapacity) {
     LOG_ERR("serial RX buffer allocation failed: %u", static_cast<unsigned>(serialRxBufferSize));
@@ -67,11 +84,16 @@ void setup() {
     pinMode(axlora::variant::PIN_LED_RX, OUTPUT);
   }
   axlora::display::init();
-  tnc.begin(axlora::variant::DEFAULT_CALLSIGN);
+  tnc->begin(axlora::variant::DEFAULT_CALLSIGN);
   LOG_INFO("boot AXLoRaTNC");
 
+#if defined(AXLORA_VARIANT_RAK3112)
+  if (axlora::variant::wisblock::configureClockBackup() != axlora::variant::wisblock::Result::Ok) {
+    LOG_WARN("RAK12002 RTC unavailable or backup configuration failed");
+  }
+#endif
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
-  if (!tnc.settingsReady()) {
+  if (!tnc->settingsReady()) {
     batteryProtectionVerified = false;
     LOG_ERR("settings storage unavailable; radio disabled until restart");
   }
@@ -79,9 +101,9 @@ void setup() {
   if (batteryProtectionVerified) {
     serviceRadioInit(true);
   }
-  if (!tnc.quietSerialMode()) {
+  if (!tnc->quietSerialMode()) {
     Serial.println("AXLoRaTNC commands: help, info, mode, mode console|kiss|ded, radio, ax25, connect <CALLSIGN-SSID>, disconnect, sendui <DEST> <message>, send <message>, stats");
-    tnc.printInfo();
+    tnc->printInfo();
   }
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   if (xTaskCreate(serviceTask, "axlora", SERVICE_STACK_WORDS, nullptr,
@@ -96,10 +118,16 @@ void setup() {
 }
 
 void serviceLoop() {
+#if defined(AXLORA_BLE_KISS) && defined(CONFIG_IDF_TARGET_ESP32) && !defined(AXLORA_RELAY)
+  if (tnc == nullptr) {
+    delay(1000);
+    return;
+  }
+#endif
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR)
   const bool wasBatteryVerified = batteryProtectionVerified;
   batteryProtectionVerified = axlora::variant::serviceBatteryProtection(radioReady) &&
-                              tnc.settingsReady();
+                              tnc->settingsReady();
   if (!batteryProtectionVerified && radioReady) {
     axlora::radio::driver().sleep();
     radioReady = false;
@@ -117,14 +145,14 @@ void serviceLoop() {
     radioReady = false;
     lastRadioInitMs = millis();
   }
-  tnc.loop(radioReady && batteryProtectionVerified);
+  tnc->loop(radioReady && batteryProtectionVerified);
 
   if constexpr (axlora::variant::HAS_OLED) {
     const uint32_t now = axlora::util::nowMs();
-    if (!tnc.transmitting() && axlora::util::elapsed(now, lastDisplayMs, DISPLAY_UPDATE_MS)) {
+    if (!tnc->transmitting() && axlora::util::elapsed(now, lastDisplayMs, DISPLAY_UPDATE_MS)) {
       lastDisplayMs = now;
       axlora::display::DisplayInfo info{};
-      tnc.fillDisplayInfo(info);
+      tnc->fillDisplayInfo(info);
       info.radioReady = radioReady;
       axlora::display::update(info);
     }

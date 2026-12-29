@@ -27,6 +27,12 @@ function illustration(model) {
     <rect x="14" y="15" width="34" height="16" rx="2" fill="#0c1a2e"/>
     <path d="M18 25h5l4-7 4 9 3-5h10" stroke="#5be0fa" fill="none"/>
     <text x="54" y="28" fill="#f3f5ff" font-family="monospace" font-size="13">G2</text>`
+  if (model === 'rak3112')
+    return `
+    <rect x="14" y="5" width="78" height="40" rx="4" fill="#42634f" stroke="#a2c2a3" />
+    <rect x="25" y="11" width="54" height="27" rx="3" fill="#273b35" stroke="#859a8c" />
+    <path d="M29 15h46M29 19h46M29 23h46M29 27h46M29 31h46M29 35h46" stroke="#c6a66a" stroke-width="1.5" />
+    <path d="M18 9v32M86 9v32" stroke="#d8c28c" stroke-width="2" />`
 
   const [color, w] = pcb[model]
   let parts = `<rect x="5" y="6" width="${w}" height="41" rx="5" fill="#050e18"/>

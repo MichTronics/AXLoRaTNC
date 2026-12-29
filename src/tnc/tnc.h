@@ -13,9 +13,12 @@
 #include "radio/radio.h"
 #include "util/ringbuffer.h"
 #include "wifi_kiss.h"
-
 #if defined(AXLORA_VARIANT_SENSECAP_SOLAR) && !defined(AXLORA_RELAY)
 #define AXLORA_RELAY
+#endif
+
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+#include "ble_kiss.h"
 #endif
 
 namespace axlora::tnc {
@@ -69,6 +72,12 @@ enum class SerialMode : uint8_t {
   Console = 0,
   Kiss    = 1,
   Wa8ded  = 2,
+};
+
+enum class KissSource : uint8_t {
+  Serial = 0,
+  Tcp = 1,
+  Ble = 2,
 };
 
 class Tnc {
@@ -306,7 +315,14 @@ class Tnc {
 
   // Serial
   void serviceSerial();
-  void handleKiss(const ax25::KissFrame& frame, bool fromTcp = false);
+  void handleKiss(const ax25::KissFrame& frame, KissSource source = KissSource::Serial);
+  void handleKissControl(const ax25::KissFrame& frame, KissSource source);
+  void replyKissControl(KissSource source, uint8_t operation, uint16_t id,
+                        const char* text, size_t len, uint8_t flags = 0);
+  void completeKissEnvironment(const char* text);
+  bool controlEnvironmentPending_ = false;
+  KissSource controlEnvironmentSource_ = KissSource::Serial;
+  uint16_t controlEnvironmentId_ = 0;
   bool kissTcpActive() const {
 #if defined(AXLORA_VARIANT_STATION_G2)
     return wifiKiss_.active();
@@ -314,7 +330,14 @@ class Tnc {
     return false;
 #endif
   }
-  void emitKissData(const uint8_t* frameNoFcs, size_t len);
+  bool kissBleActive() const {
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+    return bleKiss_.active();
+#else
+    return false;
+#endif
+  }
+  void emitKissData(const uint8_t* frameNoFcs, size_t len, bool consoleOnly = false);
   void handleConsoleLine(char* line);
   void handleConfig(char* args);
   void printConfig(bool defaults) const;
@@ -434,6 +457,9 @@ class Tnc {
   SerialMode        serialMode_  = SerialMode::Console;
 #if defined(AXLORA_VARIANT_STATION_G2)
   WifiKiss          wifiKiss_;
+#endif
+#if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
+  BleKiss           bleKiss_;
 #endif
   uint32_t          baudKiss_    = variant::SERIAL_BAUD;
   uint32_t          baudDed_     = variant::SERIAL_BAUD;
