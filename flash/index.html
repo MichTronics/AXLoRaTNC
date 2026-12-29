@@ -162,6 +162,10 @@
               </ol>
               <a href="../guide/#install-on-sensecap-solar">DFU troubleshooting ↗</a>
             </div>
+            <p id="rak-steps" hidden>
+              Connect the RAK3112 by USB and close other serial tools.
+              <a href="../guide/#flash-a-rak3112-via-usb">ROM download mode instructions ↗</a>
+            </p>
             <div id="availability" role="status">Checking firmware…</div>
             <button id="retry" hidden data-icon="refresh">Check again</button>
             <div id="esp-install" hidden>
@@ -172,14 +176,21 @@
                 <span slot="unsupported">Use desktop Chrome or Edge with Web Serial to flash over USB.</span>
               </esp-web-install-button>
             </div>
-            <div id="rak-downloads" hidden>
-              <p>Install with the ESP ROM bootloader using PlatformIO.</p>
-              <a href="../guide/#supported-hardware">RAK3112 installation notes ↗</a>
-              <ul>
-                <li><a id="rak-bootloader" download>Download bootloader</a></li>
-                <li><a id="rak-partitions" download>Download partition table</a></li>
-                <li><a id="rak-firmware" download>Download firmware</a></li>
-              </ul>
+            <div id="rak-install" hidden>
+              <button type="button" class="primary" data-icon="flash" id="rak-flash" disabled>
+                Flash RAK3112 via USB
+              </button>
+              <progress id="rak-progress" max="100" value="0" aria-label="RAK3112 flashing progress" hidden></progress>
+              <div id="rak-flash-status" role="status"></div>
+              <details>
+                <summary>Download firmware files</summary>
+                <ul>
+                  <li><a id="rak-bootloader" download>Download bootloader</a></li>
+                  <li><a id="rak-partitions" download>Download partition table</a></li>
+                  <li id="rak-ota-download" hidden><a id="rak-boot_app0" download>Download OTA selection image</a></li>
+                  <li><a id="rak-firmware" download>Download firmware</a></li>
+                </ul>
+              </details>
             </div>
             <div id="sensecap-install" hidden>
               <button type="button" class="primary" data-icon="flash" id="sensecap-flash" disabled>
