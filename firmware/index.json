@@ -34,14 +34,19 @@
       "id": "tbeam_supreme_433",
       "name": "LILYGO T-Beam SUPREME 433MHz",
       "chip": "ESP32-S3"
+    },
+    {
+      "id": "rak3112",
+      "name": "RAK3112",
+      "chip": "ESP32-S3"
     }
   ],
   "channels": {
     "dev": {
-      "version": "dev-68e6960",
-      "date": "2026-12-27",
+      "version": "dev-7c91566",
+      "date": "2026-12-29",
       "manifest_path": "firmware/dev/{board}/manifest.json",
-      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/68e6960eacbb0f4588a4f956af76936c60977681"
+      "commit_url": "https://github.com/MichTronics/AXLoRaTNC/commit/7c91566f5fbffe35a282e2f905dadb63891d4c1e"
     },
     "stable": {
       "version": "v0.2.0",

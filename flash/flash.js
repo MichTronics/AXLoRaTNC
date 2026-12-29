@@ -54,6 +54,7 @@ async function updateManifest() {
   const channel = selected('channel').value
   const board = selected('board').value
   const isSensecap = board === 'sensecap_solar'
+  const isRak = board === 'rak3112'
   // ESP Web Tools also supports WebUSB. The SenseCAP DFU library needs Web Serial.
   const supported = !!(navigator.serial || (!isSensecap && navigator.usb))
   const relay = isSensecap || profile.value === 'relay'
@@ -65,7 +66,8 @@ async function updateManifest() {
   const url = isSensecap ? manifest.replace(/manifest\.json$/, 'AXLoRaTNC-sensecap_solar-dfu.zip') : manifest
 
   $('target').textContent = selected('board').closest('label').querySelector('strong').textContent
-  $('profile-picker').hidden = $('esp-hint').hidden = isSensecap
+  $('profile-picker').hidden = isSensecap
+  $('esp-hint').hidden = isSensecap || isRak
   $('sensecap-steps').hidden = $('sensecap-install').hidden = !isSensecap
   $('profile-hint').textContent = relay
     ? 'Standalone relay for forwarding packets.'
@@ -75,7 +77,8 @@ async function updateManifest() {
   $('board-note').hidden = board !== 'heltec_v4'
   $('board-note').textContent =
     'For the 868/915 MHz S3R2 OLED model only. TFT and R8 require different firmware.'
-  $('esp-install').hidden = $('retry').hidden = true
+  $('esp-install').hidden = $('rak-downloads').hidden = $('retry').hidden = true
+  installBtn.removeAttribute('manifest')
   sensecapDownload.hidden = sensecapFlash.disabled = sensecapProgress.hidden = true
   sensecapFlashStatus.textContent = ''
   availability.className = ''
@@ -98,9 +101,24 @@ async function updateManifest() {
     } else {
       const data = await response.json()
       if (id !== request) return
-      if (!data.builds?.some((build) => build.parts?.some((part) => part.path === 'firmware.bin')))
-        throw new Error('Firmware is missing from this build.')
+      const firmware = data.builds?.find((build) =>
+        build.parts?.some((part) => part.path === 'firmware.bin'),
+      )
+      if (!firmware) throw new Error('Firmware is missing from this build.')
       showVersion(release, data.version)
+      if (isRak) {
+        const files = ['bootloader', 'partitions', 'firmware']
+        if (firmware.chipFamily !== 'ESP32-S3' ||
+            !files.every((file) => firmware.parts.some((part) => part.path === file + '.bin')))
+          throw new Error('The RAK3112 firmware download is incomplete.')
+        for (const file of files) {
+          $('rak-' + file).href = manifest.replace(/manifest\.json$/, file + '.bin')
+        }
+        $('rak-downloads').hidden = false
+        availability.className = 'available'
+        availability.textContent = 'Firmware available for download'
+        return
+      }
       if (supported) {
         const ready = await espReady
         if (id !== request) return

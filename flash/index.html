@@ -100,6 +100,11 @@
                 <strong>BQ Station G2</strong><small>ESP32-S3 · SX1262</small>
               </label>
               <label class="board-card">
+                <input type="radio" name="board" value="rak3112" />
+                <span class="board-art" data-model="rak3112" aria-hidden="true"></span>
+                <span class="badge">Experimental</span> <strong>RAK3112</strong><small>ESP32-S3 · SX1262</small>
+              </label>
+              <label class="board-card">
                 <input type="radio" name="board" value="tbeam" />
                 <span class="board-art" data-model="beam" aria-hidden="true"></span
                 ><span class="badge">Untested</span> <strong>TTGO T-Beam</strong><small>ESP32 · SX1276</small>
@@ -166,6 +171,15 @@
                 </button>
                 <span slot="unsupported">Use desktop Chrome or Edge with Web Serial to flash over USB.</span>
               </esp-web-install-button>
+            </div>
+            <div id="rak-downloads" hidden>
+              <p>Install with the ESP ROM bootloader using PlatformIO.</p>
+              <a href="../guide/#supported-hardware">RAK3112 installation notes ↗</a>
+              <ul>
+                <li><a id="rak-bootloader" download>Download bootloader</a></li>
+                <li><a id="rak-partitions" download>Download partition table</a></li>
+                <li><a id="rak-firmware" download>Download firmware</a></li>
+              </ul>
             </div>
             <div id="sensecap-install" hidden>
               <button type="button" class="primary" data-icon="flash" id="sensecap-flash" disabled>
