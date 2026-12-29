@@ -24,6 +24,26 @@ inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 inline long random(long maximum) { return maximum == 0 ? 0 : maximum - 1; }
 
+class Print {
+ public:
+  virtual ~Print() = default;
+  virtual size_t write(uint8_t byte) = 0;
+  virtual size_t write(const uint8_t* bytes, size_t length) {
+    size_t count = 0;
+    for (size_t i = 0; i < length; ++i) count += write(bytes[i]);
+    return count;
+  }
+  size_t write(const char* text) {
+    return write(reinterpret_cast<const uint8_t*>(text), strlen(text));
+  }
+  size_t print(const char* text) { return write(text); }
+  template <typename T> size_t print(const T& value) {
+    std::ostringstream stream; stream << value; return print(stream.str().c_str());
+  }
+  size_t println() { return print("\r\n"); }
+  template <typename T> size_t println(const T& value) { return print(value) + println(); }
+};
+
 class TestSerial {
  public:
   std::vector<uint8_t> output;

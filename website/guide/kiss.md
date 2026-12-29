@@ -55,6 +55,12 @@ An actual reboot can transmit the boot beacon if beacons are enabled.
 - KISS data frames (type 0) are treated as complete AX.25 frames from the host; AXLoRaTNC appends the FCS before LoRa transmit.
 - Received AX.25 frames are FCS-checked and emitted as KISS data frames without FCS — exactly as a standard KISS TNC.
 - KISS parameter frames (TxDelay=1, Persistence=2, SlotTime=3, FullDuplex=5) are accepted and drive the CSMA algorithm.
+- AXLoRaTNC-specific control frames use port 0/type `0E`, with a signature and
+  version. They return configuration/console replies over the originating
+  serial, TCP or BLE connection and are never forwarded as radio data. Hosts
+  must discover support before showing the configuration panel; no proprietary
+  probe is guaranteed safe on every other modem. See the
+  [GPNG integration specification](https://github.com/JaraLowell/AXLoRaTNC/blob/main/docs/kiss-control-gpng.md).
 
 ### LoRa packet size
 
@@ -77,10 +83,16 @@ KISS command byte. Frames larger than that cannot be replaced with a warning.
 
 ## Bluetooth Low Energy KISS
 
-The non-relay ESP32-S3 firmware builds include BLE KISS: Heltec V3/V4,
-HTIT-WB32LAF, T-Beam SUPREME, Station G2 and RAK3112. A GPNG Android BLE
-session has been tested on Heltec V4; the other boards still need hardware
-testing. BLE is disabled by default. From the USB console:
+The non-relay firmware builds include BLE KISS on Heltec V3/V4,
+HTIT-WB32LAF, T-Beam SUPREME, Station G2, RAK3112 and LilyGo T3 V1.6.1.
+The backend now uses
+NimBLE-Arduino 2.5.1 with the same GPNG Android service, indications and credits.
+The unchanged GPNG Android build has paired and connected on Heltec V4 and the
+standard LilyGo T3 firmware with NimBLE. Firmware confirmed authenticated bonding,
+KISS ownership and radio TX; T3 radio RX was also confirmed.
+Sustained bidirectional traffic and other boards still need
+testing. BLE is disabled by default.
+From the USB console:
 
 ```text
 ble on
@@ -91,9 +103,16 @@ ble passkey <six digits>
 In GPNG Android, scan for the `AXLoRaTNC-` device, pair and connect. The factory
 passkey is `004750`; change this shared default. The passkey is not shown in
 status. Use `ble off` to disable BLE, or `ble bonds clear` to remove bonds.
-Relay firmware does not include BLE KISS. Original ESP32 DevKit V1, T-Beam and
-LilyGo T3 builds do not yet include it because the current BLE stack exceeds
-their available static RAM.
+For a fresh pairing after upgrading, forget the device in Android and run
+`ble bonds clear` on the USB console, then pair again. Both sides must forget
+their bond. Firmware does not silently erase old bonds; replacement pairing
+is refused until the modem-side bond is explicitly cleared.
+Relay firmware does not include BLE KISS. ESP32 DevKit V1 and T-Beam builds
+remain non-BLE. The standard `lilygo_t3_v161` build includes BLE and fits by
+allocating the full TNC from heap at
+startup. Real T3 startup, pairing, connection and radio RX/TX have been tested,
+with about 46 KiB free heap while connected. Long-duration traffic testing
+remains outstanding.
 
 On Station G2, use `wifi off` before `ble on`. To switch back to Wi-Fi, use
 `ble off`, restart the board, then enable Wi-Fi; the BLE controller remains

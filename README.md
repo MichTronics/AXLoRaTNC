@@ -18,19 +18,29 @@ Use the browser-based installer — no drivers or tools needed. Works in Chrome 
 |---|---|---|---|---|---|
 | ESP32 DevKit V1 + EBYTE E22 | ESP32 | SX1262 | `devkitv1_e22` | ✅ tested | Excluded: RAM limit |
 | Heltec WiFi LoRa 32 V3 | ESP32-S3 | SX1262 | `heltec_v3` | ✅ tested | Included; BLE untested |
-| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested | Included; BLE tested |
+| Heltec WiFi LoRa 32 V4 OLED (868/915 MHz) | ESP32-S3R2 | SX1262 + PA | `heltec_v4` | ✅ tested | Included; GPNG tested |
 | HTIT-WB32LAF | ESP32-S3 | SX1262 | `HTIT-WB32LAF` | ✅ tested | Included; BLE untested |
 | TTGO T-Beam | ESP32 | SX1276 | `tbeam` | ⚠ not tested | Excluded: RAM limit |
-| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested | Excluded: RAM limit |
+| LilyGo T3 LoRa32 V1.6.1 | ESP32 | SX1276 | `lilygo_t3_v161` | ✅ tested | Included; GPNG tested |
 | LILYGO T-Beam SUPREME 433MHz | ESP32-S3 | SX1262 | `tbeam_supreme_433` | ⚠ not tested | Included; BLE untested |
-| BQ Station G2 | ESP32-S3 | SX1262 + PA | `station_g2` | ✅ tested | Included; BLE untested |
+| BQ Station G2 | ESP32-S3 | SX1262+PA | `station_g2` | ✅ tested | Included; BLE untested |
 | RAK3112 WisBlock | ESP32-S3 | SX1262 | `rak3112` | ✅ tested | Included; BLE untested |
 | Seeed SenseCAP Solar | nRF52840 | SX1262 | `sensecap_solar` | ✅ tested | Excluded: relay only |
 
 The Seeed SenseCAP Solar firmware is intended for standalone digipeating, not as a host modem.
 
 BLE KISS is off by default and excluded from all relay builds. The RAM limit
-refers to the current BLE stack's static memory use, not hardware capability.
+on the other classic ESP32 profiles refers to static memory, not hardware capability.
+The backend is NimBLE-Arduino 2.5.1; the existing GPNG BLE UUIDs, indications,
+credits and passkey protocol are unchanged. Existing devices may need re-pairing.
+`pio run -e lilygo_t3_v161` builds the standard T3 firmware with BLE included,
+without reducing radio features. It allocates the TNC from heap at startup;
+allocation
+failure disables the radio explicitly. Startup, GPNG Android pairing/connection,
+and radio RX/TX have been tested on a T3, with about 46 KiB free heap while
+connected. Long-duration traffic testing remains outstanding.
+There is no separate BLE/non-BLE T3 firmware; BLE is still disabled at runtime
+by default, and T3 relay firmware continues to exclude it.
 See the [KISS guide](website/guide/kiss.md#bluetooth-low-energy-kiss).
 
 To keep the OLED on, set `-DAXLORA_OLED_TIMEOUT_SEC=0` under `build_flags` in
@@ -76,6 +86,10 @@ for GPNG setup and USB/TCP ownership. Keep port 8100 on a trusted network:
 KISS TCP has no authentication and permits RF transmission.
 
 This is AXLoRaTNC's AX.25-over-LoRa KISS modem, not MeshCore's KISS modem or MeshCore packet protocol. Radio peers must use compatible AXLoRaTNC framing and radio settings.
+
+AXLoRaTNC also supports a versioned KISS control extension for configuration
+without leaving KISS. See the [GPNG integration specification](docs/kiss-control-gpng.md)
+for discovery, `config get`/`set`, safe console commands and framed replies.
 
 ### RAK3112
 

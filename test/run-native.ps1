@@ -7,7 +7,7 @@ if (!$vs) { throw 'Visual Studio C++ Build Tools were not found.' }
 $build = Join-Path $root '.pio\build\native-tests'
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $sources = @(
-  'test\test_wa8ded.cpp', 'src\tnc\tnc.cpp', 'src\tnc\tnc_config.cpp', 'src\tnc\tnc_ded.cpp',
+  'test\test_wa8ded.cpp', 'src\tnc\tnc.cpp', 'src\tnc\tnc_config.cpp', 'src\tnc\tnc_control.cpp', 'src\tnc\tnc_ded.cpp',
   'src\tnc\mailbox.cpp', 'src\aprs\aprs.cpp', 'src\util\crc.cpp',
   'src\ax25\ax25_addr.cpp', 'src\ax25\ax25_frame.cpp', 'src\ax25\ax25_fcs.cpp',
   'src\ax25\ax25_kiss.cpp', 'src\ax25\ax25_l2.cpp'
@@ -40,6 +40,13 @@ $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') +
   ' /Fe:wa8ded-tests.exe && wa8ded-tests.exe' +
+  ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_RAK3112 ' +
+  '/I"' + (Join-Path $root 'test\native_rak3112') + '" ' +
+  '/I"' + (Join-Path $root 'variants\rak3112') + '" ' +
+  ($includes -join ' ') + ' ' + ($sources -join ' ') + ' "' +
+  (Join-Path $root 'src\variant\rak3112_sensors.cpp') + '" "' +
+  (Join-Path $root 'src\variant\rak3112_datetime.cpp') +
+  '" /Fe:rak3112-control-tests.exe && rak3112-control-tests.exe --control' +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_BLE_KISS ' +
   '/I"' + (Join-Path $root 'test\native_ble') + '" ' +
   ($includes -join ' ') + ' ' + ($sources -join ' ') + ' "' +
@@ -71,5 +78,11 @@ $command = 'call "' + $setup + '" >nul && cd /d "' + $build +
   ' && cl /nologo /std:c++17 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS /DAXLORA_VARIANT_DEVKITV1_E22 /DAXLORA_HAS_OLED /DAXLORA_OLED_SH1106 ' +
   ($includes -join ' ') + ' ' + ($displaySources -join ' ') +
   ' /Fe:display-sh1106-tests.exe && display-sh1106-tests.exe'
-& $env:ComSpec /c $command
-if ($LASTEXITCODE -ne 0) { throw "Native tests failed: $LASTEXITCODE" }
+$steps = $command -split ' && (?=cl /nologo)'
+$prefix = 'call "' + $setup + '" >nul && cd /d "' + $build + '" && '
+for ($i = 0; $i -lt $steps.Length; ++$i) {
+  $step = $steps[$i]
+  if ($i -gt 0) { $step = $prefix + $step }
+  & $env:ComSpec /c $step
+  if ($LASTEXITCODE -ne 0) { throw "Native tests failed: $LASTEXITCODE" }
+}

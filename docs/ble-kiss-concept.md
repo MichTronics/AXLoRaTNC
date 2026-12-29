@@ -130,12 +130,20 @@ not switch the USB console mode.
 
 ### Firmware availability and radio exclusivity
 
-BLE KISS is compiled into the non-relay ESP32-S3 builds: Heltec V3 and V4,
-HTIT-WB32LAF, T-Beam SUPREME, Station G2 and RAK3112. Only Heltec V4 has been
-confirmed in a GPNG Android BLE session; the other boards need hardware
-validation. The original ESP32 DevKit V1, T-Beam and LilyGo T3 have BLE-capable
-hardware, but the current BLE stack exceeds their static RAM limit and is not
-enabled in their firmware. SenseCAP Solar is a relay-only profile and is
+BLE KISS is compiled into the non-relay builds for Heltec V3 and V4,
+HTIT-WB32LAF, T-Beam SUPREME, Station G2, RAK3112 and LilyGo T3 V1.6.1.
+The previous Bluedroid
+backend was confirmed in a Heltec V4 GPNG Android session. The NimBLE backend
+preserves the v1 contract; the unchanged Android client has since paired and
+connected on V4, with authenticated bonding, KISS ownership and RF TX confirmed.
+Sustained bidirectional traffic and other boards still need hardware testing.
+Original ESP32 DevKit V1 and T-Beam profiles remain non-BLE.
+The standard `lilygo_t3_v161` firmware includes BLE and links successfully by
+allocating the full TNC from heap at startup, with explicit radio shutdown
+on allocation failure; no radio features or queue sizes are reduced.
+Real T3 startup, GPNG Android pairing/connection, and RF RX/TX have been
+confirmed; long-duration traffic testing remains outstanding.
+SenseCAP Solar is a relay-only profile and is
 excluded. `HAS_BLE` describes hardware capability, not implemented support.
 Relay builds exclude the BLE service. The stack is not initialized unless BLE
 is enabled at runtime.
@@ -194,8 +202,10 @@ with radio delivery.
   directions' queues and process BLE callbacks without blocking the radio loop.
   The contract requires rejecting a write before acknowledgment when the RX
   queue is full, and uses client-granted credits for TNC-to-client traffic.
-  The firmware uses ESP-IDF Bluedroid GATTS directly to implement those
-  semantics; hardware validation remains required.
+  The firmware uses NimBLE-Arduino 2.5.1 initialization/security and raw
+  NimBLE GATT access callbacks, rather than an after-acknowledgment
+  characteristic callback. ATT errors reject a complete value before success.
+  Hardware client validation remains required.
 - If the bounded capacity contract cannot be maintained, close the
   connection and report an explicit overflow/error rather than silently
   dropping data. Do not claim losslessness across a disconnect.
@@ -285,8 +295,8 @@ station. nRF Connect was a diagnostic tool, not a customer prerequisite.
 configuration files. KISS transport identity distinguishes serial, TCP and
 BLE so each can route output and release ownership correctly.
 
-1. Implemented for the non-relay ESP32-S3 builds using ESP-IDF Bluedroid
-   GATTS directly. BLE is off by default and the stack is not initialized
+1. Implemented using NimBLE-Arduino 2.5.1 and raw NimBLE GATT callbacks.
+   BLE is off by default and the stack is not initialized
    while disabled; relay and unsupported builds exclude the BLE code.
 2. Provide serial-console configuration/status for enabling, disabling,
    provisioning and clearing bonds. Persist settings using the existing
@@ -407,13 +417,25 @@ BLE so each can route output and release ownership correctly.
 
 - Contract approval is complete. Any wire-format changes require a versioned
   revision before client implementations depend on them.
-- Builds confirm the ESP-IDF Bluedroid GATTS implementation compiles for ESP32-S3;
-  a V4 BLE session was confirmed with GPNG Android.
+- NimBLE replaces Bluedroid without changing UUIDs, characteristic properties,
+  eight-byte control messages, credits, queues or six-digit passkeys.
+  Security requires authenticated bonding with 16-byte keys; Secure Connections
+  is mandatory and legacy pairing is compiled out. Authenticated CCCD access
+  uses NimBLE 2.5.1's internal `ble_gatts_set_clt_cfg_perm_flags` API, so keep
+  the dependency pinned and retest this when upgrading it.
+  For fresh pairing, forget the device in Android and explicitly run
+  `ble bonds clear` on the modem. A remaining modem-side bond rejects
+  replacement pairing before Android shows a passkey dialog. Bond clearing
+  pauses advertising because NimBLE cannot remove identity keys while
+  advertising, then resumes it. Firmware does not silently clear bonds.
   Validate bidirectional traffic, ATT queue-full rejection, indication and
   credit behavior on actual boards and client operating systems.
-- Support for original ESP32 boards remains blocked by static RAM overflow
-  with the current Bluetooth stack. Preserve the existing non-BLE builds
-  until a memory-safe implementation is built and validated on hardware.
+- The standard T3 firmware includes BLE and passes basic hardware checks,
+  including
+  startup heap allocation, GPNG Android and RF RX/TX. Preserve the existing
+  non-BLE profiles for other classic ESP32 boards while extended traffic
+  testing remains outstanding.
+  Its static RAM report excludes the heap-allocated TNC.
 - Hardware-retest the BLE TX echo fix: successful radio transmission no longer
   sends the console KISS echo to BLE. The client's own TX monitor is separate.
 - Measure flash, heap, queue high-water marks, and power with BLE off,
@@ -429,6 +451,97 @@ BLE so each can route output and release ownership correctly.
   remains a client-project decision. A separate diagnostic app must not be needed.
 - Keep reconnect policy explicit; do not automatically replay ambiguous
   writes or promise recovery of an interrupted AX.25 session.
+
+### NimBLE migration measurements
+
+Same Heltec V4 settings, BLE enabled and advertising, disconnected with empty
+4 KiB queues:
+
+| Measurement | Bluedroid | NimBLE |
+| --- | ---: | ---: |
+| Firmware flash bytes | 1,119,328 | 771,545 |
+| PlatformIO static RAM bytes | 151,400 | 136,488 |
+| `ble status` free heap bytes | 155,232 | 187,096 |
+
+NimBLE frees 31,864 additional heap bytes in that state. These are not
+connected-traffic, high-water or power measurements.
+Flash/static RAM values are from the current build; V4 heap samples precede
+the final disconnect-diagnostic adjustment.
+
+Before BLE was included, the non-BLE T3 build used 548,049 flash bytes and 118,616
+static RAM bytes. The standard BLE-enabled T3 build uses 752,245 flash bytes
+and 39,684 static
+RAM bytes **plus its full heap-allocated TNC**. With a static TNC, NimBLE still
+overflowed the classic ESP32 link region by 18,016 bytes, so the host-library
+change alone was insufficient.
+
+Backend regression tests can be run on a Heltec V4 with
+`pio test -c test/ble-platformio.ini -e heltec_v4_ble_test --upload-port COM5 --test-port COM5`.
+This replaces the running firmware; restore it with
+`pio run -e heltec_v4 -t upload --upload-port COM5`.
+These callback/queue tests are not a substitute for a real GPNG BLE session.
+The initial ten backend tests passed on the V4, covering authentication/ownership
+guards, queue-full rejection without partial acceptance, credits, control
+status shape, busy/version responses, indication confirmation, link cleanup,
+bond deletion while advertising, and registration of the standard Generic
+Access (`0x1800`), Generic Attribute (`0x1801`) and custom KISS services.
+Production firmware was restored on COM5; advertising, BLE off/on and escaped
+KISS control discovery/configuration replies were also verified over USB.
+The test computer has no Bluetooth adapter. The first Android retry exposed
+a stale modem-side bond and NimBLE's advertising restriction on bond deletion;
+the regression verifies explicit bond clearing while advertising. After clearing
+both sides, the unchanged GPNG Android build displayed the passkey prompt and
+connected. Firmware logs confirmed authenticated bonding and a successful
+23-byte RF transmission; `ble status` confirmed `connected=1 owner=1` with empty
+queues. Sustained bidirectional traffic and reconnect endurance remain outstanding.
+
+### LilyGo T3 V1.6.1 hardware validation
+
+The BLE-enabled firmware, now included in `lilygo_t3_v161`, was flashed and
+tested on an actual
+T3 over COM4. The full TNC successfully allocates from heap, and the SX1276
+initializes normally. Three hardware resets retained enabled BLE and resumed
+advertising without allocation failures or crashes.
+
+Observed free heap with empty transport queues:
+
+| State | Free heap bytes |
+| --- | ---: |
+| BLE not yet initialized | 64,920 |
+| Advertising after reset, before pairing | 47,140 |
+| Advertising after console configuration reads, before pairing | 46,956 |
+| Final bonded GPNG session, connected with KISS ownership | 46,728 |
+| After the final manual disconnect | 46,728 |
+
+The unchanged GPNG Android build paired and connected. Firmware confirmed
+authenticated bonding and `connected=1 owner=1`; sampled heap stayed at
+46,728 bytes during the final session. Real radio RX (91 bytes) and TX
+(23 and 36 bytes) succeeded. The first RX/TX check reported no queue drops,
+CRC failures or RX restart failures.
+
+Serial KISS discovery with an escaped request ID and 64 consecutive complete
+configuration snapshots passed, with unchanged free heap and zero RF
+transmissions. These checks do not certify long-duration or saturated traffic.
+
+The ten original backend regressions passed twice on a clean T3. Its empty
+bond store exposed a fixture dependency on an existing bond: the test now
+creates both local and peer security records and resets only its own fixture
+peer before reuse. The final suite passed ten checks, including a new
+disconnect regression; bond deletion was explicitly skipped to preserve the
+existing Android pairing. Clear client bonds explicitly to exercise that
+destructive case.
+
+Manual disconnect testing exposed NimBLE's `BLE_HS_EALREADY` result being
+misreported as a failure. The firmware now treats an already-pending
+disconnect as normal rather than scheduling a failed-request retry.
+The final GPNG session disconnected normally and returned to advertising.
+
+Run T3 backend tests with
+`pio test -c test/ble-platformio.ini -e lilygo_t3_v161_ble_test --upload-port COM4 --test-port COM4`.
+Restore normal firmware with
+`pio run -e lilygo_t3_v161 -t upload --upload-port COM4`.
+There is a single standard T3 firmware with BLE included, disabled at runtime
+by default. All radio features remain unchanged; relay firmware excludes BLE.
 
 References: [Meshtastic client API](https://meshtastic.org/docs/development/device/client-api/)
 illustrates a different BLE-specific application protocol; it is not the

@@ -316,6 +316,13 @@ class Tnc {
   // Serial
   void serviceSerial();
   void handleKiss(const ax25::KissFrame& frame, KissSource source = KissSource::Serial);
+  void handleKissControl(const ax25::KissFrame& frame, KissSource source);
+  void replyKissControl(KissSource source, uint8_t operation, uint16_t id,
+                        const char* text, size_t len, uint8_t flags = 0);
+  void completeKissEnvironment(const char* text);
+  bool controlEnvironmentPending_ = false;
+  KissSource controlEnvironmentSource_ = KissSource::Serial;
+  uint16_t controlEnvironmentId_ = 0;
   bool kissTcpActive() const {
 #if defined(AXLORA_VARIANT_STATION_G2)
     return wifiKiss_.active();

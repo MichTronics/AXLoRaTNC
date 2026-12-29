@@ -3,54 +3,49 @@
 #if defined(AXLORA_BLE_KISS) && !defined(AXLORA_RELAY)
 
 #include <Arduino.h>
+#include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <string.h>
 #include "esp_bt.h"
-#include "esp_bt_main.h"
 #include "esp_err.h"
 #include "esp_mac.h"
 #include "esp_wifi.h"
 #include "util/log.h"
 
+extern "C" {
+#include <nimble/nimble/host/include/host/ble_hs_mbuf.h>
+#include <nimble/nimble/host/include/host/ble_sm.h>
+#include <nimble/nimble/host/src/ble_gatt_priv.h>
+#include <nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h>
+#include <nimble/nimble/host/services/gatt/include/services/gatt/ble_svc_gatt.h>
+}
+
 namespace axlora::tnc {
 namespace {
 
-constexpr uint16_t APP_ID = 0x4B49;
 constexpr uint32_t PAIRING_TIMEOUT_MS = 120000;
 constexpr uint32_t HELLO_TIMEOUT_MS = 5000;
 constexpr uint8_t PROTOCOL_VERSION = 1;
 constexpr uint8_t ERROR_OVERFLOW = 3;
-constexpr uint16_t INVALID_HANDLE = 0xFFFF;
 
-const uint8_t SERVICE_UUID[16] = {
+const ble_uuid128_t SERVICE_UUID = BLE_UUID128_INIT(
   0x91, 0x39, 0x3A, 0xB2, 0x9C, 0x74, 0x7D, 0x99,
-  0x7D, 0x4F, 0x35, 0x70, 0x89, 0x3E, 0xF2, 0x32,
-};
-const uint8_t INPUT_UUID[16] = {
+  0x7D, 0x4F, 0x35, 0x70, 0x89, 0x3E, 0xF2, 0x32);
+const ble_uuid128_t INPUT_UUID = BLE_UUID128_INIT(
   0xCF, 0x5C, 0xEC, 0xA9, 0xD1, 0x71, 0x88, 0x90,
-  0x0E, 0x48, 0x3E, 0x0A, 0x37, 0x6C, 0x90, 0x37,
-};
-const uint8_t OUTPUT_UUID[16] = {
+  0x0E, 0x48, 0x3E, 0x0A, 0x37, 0x6C, 0x90, 0x37);
+const ble_uuid128_t OUTPUT_UUID = BLE_UUID128_INIT(
   0x0C, 0x1D, 0x6D, 0xA2, 0xB8, 0x05, 0x8E, 0x9F,
-  0x03, 0x47, 0x5B, 0x9C, 0x5B, 0x8E, 0x31, 0xDD,
-};
-const uint8_t CONTROL_UUID[16] = {
+  0x03, 0x47, 0x5B, 0x9C, 0x5B, 0x8E, 0x31, 0xDD);
+const ble_uuid128_t CONTROL_UUID = BLE_UUID128_INIT(
   0xC0, 0x25, 0x0B, 0x5A, 0x98, 0xFF, 0xE6, 0x9C,
-  0x6B, 0x4F, 0x6B, 0x59, 0xEC, 0x09, 0x8A, 0xC3,
-};
+  0x6B, 0x4F, 0x6B, 0x59, 0xEC, 0x09, 0x8A, 0xC3);
 
 const uint8_t SCAN_RESPONSE[] = {
-  0x11, ESP_BLE_AD_TYPE_128SRV_CMPL,
+  0x11, BLE_HS_ADV_TYPE_COMP_UUIDS128,
   0x91, 0x39, 0x3A, 0xB2, 0x9C, 0x74, 0x7D, 0x99,
   0x7D, 0x4F, 0x35, 0x70, 0x89, 0x3E, 0xF2, 0x32,
 };
-
-esp_bt_uuid_t uuid128(const uint8_t bytes[16]) {
-  esp_bt_uuid_t uuid{};
-  uuid.len = ESP_UUID_LEN_128;
-  memcpy(uuid.uuid.uuid128, bytes, 16);
-  return uuid;
-}
 
 bool validPasskey(const char* passkey) {
   if (strlen(passkey) != 6) return false;
@@ -61,8 +56,6 @@ bool validPasskey(const char* passkey) {
 }
 
 }
-
-BleKiss* BleKiss::instance_ = nullptr;
 
 void BleKiss::begin() {
   Preferences prefs;
@@ -96,32 +89,14 @@ bool BleKiss::wifiIsOff() const {
 }
 
 bool BleKiss::configureSecurity() {
-  uint8_t auth = ESP_LE_AUTH_REQ_SC_MITM_BOND;
-  uint8_t ioCapability = ESP_IO_CAP_OUT;
-  uint8_t maxKeySize = 16;
-  uint8_t keyDistribution = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
   uint32_t passkey = 0;
   for (size_t i = 0; i < 6; ++i) passkey = passkey * 10U + (passkey_[i] - '0');
-  const struct {
-    esp_ble_sm_param_t type;
-    void* value;
-    uint8_t size;
-  } settings[] = {
-    {ESP_BLE_SM_AUTHEN_REQ_MODE, &auth, sizeof(auth)},
-    {ESP_BLE_SM_IOCAP_MODE, &ioCapability, sizeof(ioCapability)},
-    {ESP_BLE_SM_MAX_KEY_SIZE, &maxKeySize, sizeof(maxKeySize)},
-    {ESP_BLE_SM_SET_STATIC_PASSKEY, &passkey, sizeof(passkey)},
-    {ESP_BLE_SM_SET_INIT_KEY, &keyDistribution, sizeof(keyDistribution)},
-    {ESP_BLE_SM_SET_RSP_KEY, &keyDistribution, sizeof(keyDistribution)},
-  };
-  for (const auto& setting : settings) {
-    const esp_err_t result = esp_ble_gap_set_security_param(
-        setting.type, setting.value, setting.size);
-    if (result != ESP_OK) {
-      LOG_ERR("BLE security setup failed: %s", esp_err_to_name(result));
-      return false;
-    }
-  }
+  NimBLEDevice::setSecurityAuth(true, true, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+  NimBLEDevice::setSecurityPasskey(passkey);
+  ble_hs_cfg.sm_sc_only = 1;
+  ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
   return true;
 }
 
@@ -139,9 +114,9 @@ bool BleKiss::start() {
     return false;
   }
   uint8_t mac[6]{};
-  esp_err_t result = esp_read_mac(mac, ESP_MAC_BT);
-  if (result != ESP_OK) {
-    LOG_ERR("cannot read BLE address: %s", esp_err_to_name(result));
+  const esp_err_t macResult = esp_read_mac(mac, ESP_MAC_BT);
+  if (macResult != ESP_OK) {
+    LOG_ERR("cannot read BLE address: %s", esp_err_to_name(macResult));
     return false;
   }
   const int nameLength = snprintf(deviceName_, sizeof(deviceName_), "AXLoRaTNC-%02X%02X",
@@ -151,380 +126,279 @@ bool BleKiss::start() {
     return false;
   }
   advData_[0] = 0x02;
-  advData_[1] = ESP_BLE_AD_TYPE_FLAG;
+  advData_[1] = BLE_HS_ADV_TYPE_FLAGS;
   advData_[2] = 0x06;
   advData_[3] = static_cast<uint8_t>(nameLength + 1);
-  advData_[4] = ESP_BLE_AD_TYPE_NAME_CMPL;
+  advData_[4] = BLE_HS_ADV_TYPE_COMP_NAME;
   memcpy(advData_ + 5, deviceName_, static_cast<size_t>(nameLength));
 
-  esp_bt_controller_config_t config = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-  result = esp_bt_controller_init(&config);
-  if (result != ESP_OK) {
-    LOG_ERR("BLE controller init failed: %s", esp_err_to_name(result));
+  if (!NimBLEDevice::init(deviceName_)) {
+    LOG_ERR("NimBLE initialization failed; restart before retrying");
     return false;
   }
-  result = esp_bt_controller_enable(ESP_BT_MODE_BLE);
-  if (result != ESP_OK) {
-    LOG_ERR("BLE controller enable failed: %s", esp_err_to_name(result));
-    return false;
+  configureSecurity();
+  ble_svc_gap_init();
+  ble_svc_gatt_init();
+  // NimBLE 2.5.1 exposes CCCD authentication permissions through this host API.
+  ble_gatts_set_clt_cfg_perm_flags(BLE_ATT_F_READ | BLE_ATT_F_WRITE |
+                                  BLE_ATT_F_READ_AUTHEN | BLE_ATT_F_WRITE_AUTHEN);
+  const ble_uuid_t* uuids[] = {&INPUT_UUID.u, &OUTPUT_UUID.u, &CONTROL_UUID.u};
+  const ble_gatt_chr_flags flags[] = {
+    BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_AUTHEN,
+    BLE_GATT_CHR_F_INDICATE,
+    BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_INDICATE |
+        BLE_GATT_CHR_F_READ_AUTHEN | BLE_GATT_CHR_F_WRITE_AUTHEN,
+  };
+  uint16_t* handles[] = {&inputHandle_, &outputHandle_, &controlHandle_};
+  for (size_t i = 0; i < 3; ++i) {
+    characteristics_[i].uuid = uuids[i];
+    characteristics_[i].access_cb = accessCallback;
+    characteristics_[i].arg = this;
+    characteristics_[i].flags = flags[i];
+    characteristics_[i].min_key_size = 16;
+    characteristics_[i].val_handle = handles[i];
   }
-  result = esp_bluedroid_init();
-  if (result != ESP_OK) {
-    LOG_ERR("BLE host init failed: %s", esp_err_to_name(result));
-    return false;
-  }
-  result = esp_bluedroid_enable();
-  if (result != ESP_OK) {
-    LOG_ERR("BLE host enable failed: %s", esp_err_to_name(result));
-    return false;
-  }
-  if (!configureSecurity()) return false;
-  if (esp_ble_gap_register_callback(gapCallback) != ESP_OK ||
-      esp_ble_gatts_register_callback(gattsCallback) != ESP_OK) {
-    LOG_ERR("BLE callback registration failed");
-    return false;
-  }
-  instance_ = this;
-  result = esp_ble_gatts_app_register(APP_ID);
-  if (result != ESP_OK) {
-    LOG_ERR("BLE application registration failed: %s", esp_err_to_name(result));
+  services_[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
+  services_[0].uuid = &SERVICE_UUID.u;
+  services_[0].characteristics = characteristics_;
+  int result = ble_gatts_count_cfg(services_);
+  if (result == 0) result = ble_gatts_add_svcs(services_);
+  if (result == 0) result = ble_gatts_start();
+  if (result == 0 && !NimBLEDevice::setMTU(MAX_ATT_VALUE + 3)) result = BLE_HS_EINVAL;
+  if (result == 0) result = ble_gap_adv_set_data(advData_, sizeof(advData_));
+  if (result == 0) result = ble_gap_adv_rsp_set_data(SCAN_RESPONSE, sizeof(SCAN_RESPONSE));
+  if (result != 0) {
+    LOG_ERR("NimBLE GATT/advertising setup failed: %d", result);
+    if (!NimBLEDevice::deinit(true)) LOG_ERR("NimBLE cleanup failed; restart required");
     return false;
   }
   started_ = true;
-  LOG_INFO("BLE KISS starting");
+  serviceReady_ = true;
+  LOG_INFO("BLE KISS starting (NimBLE)");
+  maybeStartAdvertising();
   return true;
 }
 
-bool BleKiss::addCharacteristic(const uint8_t uuidBytes[16],
-                               esp_gatt_perm_t permissions,
-                               esp_gatt_char_prop_t properties,
-                               uint16_t maxLength) {
-  esp_bt_uuid_t uuid = uuid128(uuidBytes);
-  esp_attr_value_t value{};
-  value.attr_max_len = maxLength;
-  value.attr_len = 0;
-  value.attr_value = nullptr;
-  esp_attr_control_t control{};
-  control.auto_rsp = ESP_GATT_RSP_BY_APP;
-  return esp_ble_gatts_add_char(serviceHandle_, &uuid, permissions,
-                                properties, &value, &control) == ESP_OK;
+int BleKiss::gapCallback(ble_gap_event* event, void* arg) {
+  return static_cast<BleKiss*>(arg)->onGapEvent(event);
 }
 
-bool BleKiss::addCccd() {
-  const uint16_t zero = 0;
-  esp_bt_uuid_t uuid{};
-  uuid.len = ESP_UUID_LEN_16;
-  uuid.uuid.uuid16 = ESP_GATT_UUID_CHAR_CLIENT_CONFIG;
-  esp_attr_value_t value{};
-  value.attr_max_len = sizeof(zero);
-  value.attr_len = sizeof(zero);
-  value.attr_value = reinterpret_cast<uint8_t*>(const_cast<uint16_t*>(&zero));
-  esp_attr_control_t control{};
-  control.auto_rsp = ESP_GATT_RSP_BY_APP;
-  return esp_ble_gatts_add_char_descr(
-      serviceHandle_, &uuid,
-      ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM,
-      &value, &control) == ESP_OK;
+int BleKiss::accessCallback(uint16_t conn, uint16_t handle,
+                            ble_gatt_access_ctxt* context, void* arg) {
+  return static_cast<BleKiss*>(arg)->onAccess(conn, handle, context);
 }
 
-void BleKiss::gapCallback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* param) {
-  if (instance_ != nullptr) instance_->onGapEvent(event, param);
-}
-
-void BleKiss::gattsCallback(esp_gatts_cb_event_t event, esp_gatt_if_t gattsIf,
-                            esp_ble_gatts_cb_param_t* param) {
-  if (instance_ != nullptr) instance_->onGattsEvent(event, gattsIf, param);
-}
-
-void BleKiss::onGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* param) {
-  switch (event) {
-    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
-      portENTER_CRITICAL(&mux_);
-      advDataReady_ = param->adv_data_raw_cmpl.status == ESP_BT_STATUS_SUCCESS;
-      portEXIT_CRITICAL(&mux_);
-      break;
-    case ESP_GAP_BLE_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT:
-      portENTER_CRITICAL(&mux_);
-      scanDataReady_ = param->scan_rsp_data_raw_cmpl.status == ESP_BT_STATUS_SUCCESS;
-      portEXIT_CRITICAL(&mux_);
-      break;
-    case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
-      portENTER_CRITICAL(&mux_);
-      advertising_ = param->adv_start_cmpl.status == ESP_BT_STATUS_SUCCESS;
-      portEXIT_CRITICAL(&mux_);
-      if (!advertising_) LOG_ERR("BLE advertising start failed");
-      break;
-    case ESP_GAP_BLE_SEC_REQ_EVT:
-      if (esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true) != ESP_OK) {
-        LOG_ERR("BLE security request could not be accepted");
+int BleKiss::onGapEvent(ble_gap_event* event) {
+  switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT: {
+      if (event->connect.status != 0) {
+        portENTER_CRITICAL(&mux_);
+        advertising_ = false;
+        restartAdvertising_ = requestedEnabled_;
+        portEXIT_CRITICAL(&mux_);
+        LOG_WARN("BLE connection failed: %d", event->connect.status);
+        break;
       }
-      break;
-    case ESP_GAP_BLE_AUTH_CMPL_EVT: {
-      const auto& auth = param->ble_security.auth_cmpl;
-      const bool secure = auth.success &&
-          (auth.auth_mode & ESP_LE_AUTH_REQ_SC_ONLY) != 0 &&
-          (auth.auth_mode & ESP_LE_AUTH_REQ_MITM) != 0 &&
-          (auth.auth_mode & ESP_LE_AUTH_BOND) != 0;
+      bool reject = false;
       portENTER_CRITICAL(&mux_);
-      authenticated_ = secure;
-      if (secure) authenticatedAtMs_ = millis();
-      if (!secure) closePending_ = connected_;
+      advertising_ = false;
+      if (connected_ || !requestedEnabled_) {
+        reject = true;
+      } else {
+        resetLinkLocked();
+        ++linkGeneration_;
+        connId_ = event->connect.conn_handle;
+        connected_ = true;
+        authenticated_ = false;
+        connectedAtMs_ = millis();
+      }
+      portEXIT_CRITICAL(&mux_);
+      if (reject) {
+        const int result = ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        if (result != 0) LOG_WARN("BLE extra/disabled client disconnect failed: %d", result);
+        break;
+      }
+      const int result = ble_gap_security_initiate(event->connect.conn_handle);
+      if (result != 0 && result != BLE_HS_EALREADY) {
+        LOG_WARN("BLE encryption request failed: %d", result);
+        closeClient();
+      }
+      LOG_INFO("BLE client connected; awaiting authenticated pairing");
+      break;
+    }
+    case BLE_GAP_EVENT_DISCONNECT:
+      portENTER_CRITICAL(&mux_);
+      if (event->disconnect.conn.conn_handle == connId_) {
+        resetLinkLocked();
+        ++linkGeneration_;
+        connId_ = BLE_HS_CONN_HANDLE_NONE;
+        connected_ = false;
+        authenticated_ = false;
+        restartAdvertising_ = requestedEnabled_;
+      }
+      portEXIT_CRITICAL(&mux_);
+      LOG_INFO("BLE client disconnected");
+      break;
+    case BLE_GAP_EVENT_ENC_CHANGE: {
+      ble_gap_conn_desc connection{};
+      const bool secure = event->enc_change.status == 0 &&
+          ble_gap_conn_find(event->enc_change.conn_handle, &connection) == 0 &&
+          connection.sec_state.encrypted && connection.sec_state.authenticated &&
+          connection.sec_state.bonded && connection.sec_state.key_size == 16;
+      portENTER_CRITICAL(&mux_);
+      if (event->enc_change.conn_handle == connId_) {
+        authenticated_ = secure;
+        if (secure) authenticatedAtMs_ = millis();
+        else closePending_ = connected_;
+      }
       portEXIT_CRITICAL(&mux_);
       if (!secure) LOG_WARN("BLE pairing did not meet authenticated bonding requirements");
       else LOG_INFO("BLE peer authenticated and bonded");
       break;
     }
-    default:
-      break;
-  }
-}
-
-void BleKiss::onGattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gattsIf,
-                           esp_ble_gatts_cb_param_t* param) {
-  switch (event) {
-    case ESP_GATTS_REG_EVT: {
-      if (param->reg.status != ESP_GATT_OK) {
-        LOG_ERR("BLE GATT registration failed: %u", static_cast<unsigned>(param->reg.status));
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+      ble_sm_io io{};
+      io.action = event->passkey.params.action;
+      if (io.action != BLE_SM_IOACT_DISP) {
+        LOG_WARN("BLE unexpected pairing action: %u", static_cast<unsigned>(io.action));
+        closeClient();
         break;
       }
-      gattsIf_ = gattsIf;
-      if (esp_ble_gap_set_device_name(deviceName_) != ESP_OK ||
-          esp_ble_gap_config_adv_data_raw(
-              advData_, sizeof(advData_)) != ESP_OK ||
-          esp_ble_gap_config_scan_rsp_data_raw(
-              const_cast<uint8_t*>(SCAN_RESPONSE), sizeof(SCAN_RESPONSE)) != ESP_OK) {
-        LOG_ERR("BLE advertising data setup failed");
-        break;
-      }
-      esp_gatt_srvc_id_t service{};
-      service.is_primary = true;
-      service.id.inst_id = 0;
-      service.id.uuid = uuid128(SERVICE_UUID);
-      if (esp_ble_gatts_create_service(gattsIf_, &service, 12) != ESP_OK) {
-        LOG_ERR("BLE KISS service creation failed");
+      for (size_t i = 0; i < 6; ++i) io.passkey = io.passkey * 10U + (passkey_[i] - '0');
+      const int result = ble_sm_inject_io(event->passkey.conn_handle, &io);
+      if (result != 0) {
+        LOG_WARN("BLE passkey response failed: %d", result);
+        closeClient();
       }
       break;
     }
-    case ESP_GATTS_CREATE_EVT:
-      if (param->create.status != ESP_GATT_OK) {
-        LOG_ERR("BLE service creation failed");
-        break;
-      }
-      serviceHandle_ = param->create.service_handle;
-      adding_ = Adding::Input;
-      if (!addCharacteristic(INPUT_UUID, ESP_GATT_PERM_WRITE_ENC_MITM,
-                             ESP_GATT_CHAR_PROP_BIT_WRITE, MAX_ATT_VALUE)) {
-        LOG_ERR("BLE KISS input characteristic creation failed");
-      }
-      break;
-    case ESP_GATTS_ADD_CHAR_EVT:
-      if (param->add_char.status != ESP_GATT_OK) {
-        LOG_ERR("BLE characteristic creation failed");
-        break;
-      }
-      if (adding_ == Adding::Input) {
-        inputHandle_ = param->add_char.attr_handle;
-        adding_ = Adding::Output;
-        if (!addCharacteristic(OUTPUT_UUID, ESP_GATT_PERM_READ_ENC_MITM,
-                               ESP_GATT_CHAR_PROP_BIT_INDICATE, MAX_ATT_VALUE)) {
-          LOG_ERR("BLE KISS output characteristic creation failed");
-        }
-      } else if (adding_ == Adding::Output) {
-        outputHandle_ = param->add_char.attr_handle;
-        descriptorStage_ = 1;
-        if (!addCccd()) LOG_ERR("BLE output CCCD creation failed");
-      } else if (adding_ == Adding::Control) {
-        controlHandle_ = param->add_char.attr_handle;
-        descriptorStage_ = 2;
-        if (!addCccd()) LOG_ERR("BLE control CCCD creation failed");
-      }
-      break;
-    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
-      if (param->add_char_descr.status != ESP_GATT_OK) {
-        LOG_ERR("BLE indication descriptor creation failed");
-        break;
-      }
-      if (descriptorStage_ == 1) {
-        outputCccdHandle_ = param->add_char_descr.attr_handle;
-        descriptorStage_ = 0;
-        adding_ = Adding::Control;
-        if (!addCharacteristic(
-                CONTROL_UUID,
-                ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM,
-                ESP_GATT_CHAR_PROP_BIT_READ | ESP_GATT_CHAR_PROP_BIT_WRITE |
-                    ESP_GATT_CHAR_PROP_BIT_INDICATE,
-                CONTROL_SIZE)) {
-          LOG_ERR("BLE control characteristic creation failed");
-        }
-      } else if (descriptorStage_ == 2) {
-        controlCccdHandle_ = param->add_char_descr.attr_handle;
-        descriptorStage_ = 0;
-        if (esp_ble_gatts_start_service(serviceHandle_) != ESP_OK) {
-          LOG_ERR("BLE KISS service start failed");
-        }
-      }
-      break;
-    case ESP_GATTS_START_EVT:
-      if (param->start.status != ESP_GATT_OK) {
-        LOG_ERR("BLE KISS service start failed");
-        break;
-      }
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+      LOG_WARN("BLE peer requested replacement pairing; clear bonds explicitly");
+      closeClient();
+      return BLE_GAP_REPEAT_PAIRING_IGNORE;
+    case BLE_GAP_EVENT_SUBSCRIBE:
       portENTER_CRITICAL(&mux_);
-      serviceReady_ = true;
+      if (event->subscribe.conn_handle == connId_) {
+        if (event->subscribe.attr_handle == outputHandle_) {
+          outputSubscribed_ = event->subscribe.cur_indicate;
+        } else if (event->subscribe.attr_handle == controlHandle_) {
+          controlSubscribed_ = event->subscribe.cur_indicate;
+        }
+        if (ownerActive_ && (!outputSubscribed_ || !controlSubscribed_)) closePending_ = true;
+      }
       portEXIT_CRITICAL(&mux_);
       break;
-    case ESP_GATTS_CONNECT_EVT:
-    {
-      bool rejectConnection = false;
+    case BLE_GAP_EVENT_MTU:
       portENTER_CRITICAL(&mux_);
-      if (connected_ || !requestedEnabled_) {
-        rejectConnection = true;
-      } else {
-        connId_ = param->connect.conn_id;
-        memcpy(peerAddress_, param->connect.remote_bda, sizeof(peerAddress_));
-        connected_ = true;
-        authenticated_ = false;
-        ownerActive_ = false;
-        outputSubscribed_ = false;
-        controlSubscribed_ = false;
+      if (event->mtu.conn_handle == connId_) mtu_ = event->mtu.value;
+      portEXIT_CRITICAL(&mux_);
+      break;
+    case BLE_GAP_EVENT_NOTIFY_TX:
+      if (!event->notify_tx.indication || event->notify_tx.status == 0 ||
+          event->notify_tx.status == BLE_HS_EBUSY ||
+          event->notify_tx.status == BLE_HS_EAGAIN) break;
+      portENTER_CRITICAL(&mux_);
+      if (event->notify_tx.conn_handle == connId_ &&
+          (event->notify_tx.attr_handle == controlHandle_ ||
+           event->notify_tx.attr_handle == outputHandle_)) {
         indicationPending_ = false;
-        statusPending_ = false;
-        closePending_ = false;
-        congested_ = false;
-        resetLinkLocked();
-        connectedAtMs_ = millis();
-        advertising_ = false;
-      }
-      portEXIT_CRITICAL(&mux_);
-      if (rejectConnection) {
-        if (esp_ble_gap_disconnect(param->connect.remote_bda) != ESP_OK) {
-          LOG_WARN("BLE extra or disabled client disconnect request failed");
-        }
-        break;
-      }
-      if (esp_ble_set_encryption(param->connect.remote_bda, ESP_BLE_SEC_ENCRYPT_MITM) != ESP_OK) {
-        LOG_WARN("BLE encryption request failed");
-      }
-      LOG_INFO("BLE client connected; awaiting authenticated pairing");
-      break;
-    }
-    case ESP_GATTS_DISCONNECT_EVT:
-      portENTER_CRITICAL(&mux_);
-      resetLinkLocked();
-      connected_ = false;
-      authenticated_ = false;
-      restartAdvertising_ = requestedEnabled_;
-      portEXIT_CRITICAL(&mux_);
-      LOG_INFO("BLE client disconnected");
-      break;
-    case ESP_GATTS_MTU_EVT:
-      portENTER_CRITICAL(&mux_);
-      if (param->mtu.conn_id == connId_) mtu_ = param->mtu.mtu;
-      portEXIT_CRITICAL(&mux_);
-      break;
-    case ESP_GATTS_READ_EVT:
-      sendReadResponse(gattsIf, param);
-      break;
-    case ESP_GATTS_WRITE_EVT: {
-      esp_gatt_status_t status = ESP_GATT_OK;
-      if (param->write.is_prep || param->write.offset != 0) {
-        status = param->write.offset != 0 ? ESP_GATT_INVALID_OFFSET : ESP_GATT_REQ_NOT_SUPPORTED;
-      } else if (param->write.handle == inputHandle_) {
-        portENTER_CRITICAL(&mux_);
-        if (!connected_ || !authenticated_ || !ownerActive_) {
-          status = ESP_GATT_WRITE_NOT_PERMIT;
-        } else if (param->write.len == 0) {
-          status = ESP_GATT_INVALID_ATTR_LEN;
-        } else if (!enqueue(rxQueue_, rxHead_, rxUsed_, param->write.value, param->write.len)) {
-          status = ESP_GATT_INSUF_RESOURCE;
-        }
-        portEXIT_CRITICAL(&mux_);
-      } else if (param->write.handle == controlHandle_) {
-        if (!handleControlWrite(param->write.value, param->write.len, status)) {
-          status = ESP_GATT_INVALID_PDU;
-        }
-      } else if (param->write.handle == outputCccdHandle_ ||
-                 param->write.handle == controlCccdHandle_) {
-        if (param->write.len != 2) {
-          status = ESP_GATT_INVALID_ATTR_LEN;
-        } else {
-          const uint16_t cccd = static_cast<uint16_t>(param->write.value[0]) |
-              (static_cast<uint16_t>(param->write.value[1]) << 8);
-          if (cccd != 0 && cccd != 2) {
-            status = ESP_GATT_INVALID_CFG;
-          } else {
-            portENTER_CRITICAL(&mux_);
-            if (param->write.handle == outputCccdHandle_) outputSubscribed_ = cccd == 2;
-            else controlSubscribed_ = cccd == 2;
-            if (ownerActive_ && (!outputSubscribed_ || !controlSubscribed_)) {
+        if (event->notify_tx.status == BLE_HS_EDONE) {
+          if (event->notify_tx.attr_handle == controlHandle_) {
+            if (controlIndication_ == ControlIndication::Error) pendingError_ = 0;
+            else if (controlIndication_ == ControlIndication::Status) statusPending_ = false;
+            controlIndication_ = ControlIndication::None;
+            if (disconnectAfterIndication_ && pendingError_ == 0 && !statusPending_) {
               closePending_ = true;
+              disconnectAfterIndication_ = false;
             }
-            portEXIT_CRITICAL(&mux_);
-          }
-        }
-      } else {
-        status = ESP_GATT_WRITE_NOT_PERMIT;
-      }
-      sendWriteResponse(gattsIf, param, status);
-      break;
-    }
-    case ESP_GATTS_CONF_EVT:
-      portENTER_CRITICAL(&mux_);
-      if (param->conf.conn_id == connId_ && param->conf.handle == controlHandle_) {
-        indicationPending_ = false;
-        if (param->conf.status == ESP_GATT_OK) {
-          if (controlIndication_ == ControlIndication::Error) pendingError_ = 0;
-          else if (controlIndication_ == ControlIndication::Status) statusPending_ = false;
-          controlIndication_ = ControlIndication::None;
-          if (disconnectAfterIndication_ && pendingError_ == 0 && !statusPending_) {
-            closePending_ = true;
-            disconnectAfterIndication_ = false;
           }
         } else {
           controlIndication_ = ControlIndication::None;
           closePending_ = true;
         }
-      } else if (param->conf.conn_id == connId_ && param->conf.handle == outputHandle_) {
-        indicationPending_ = false;
-        if (param->conf.status != ESP_GATT_OK) closePending_ = true;
       }
       portEXIT_CRITICAL(&mux_);
-      break;
-    case ESP_GATTS_CONGEST_EVT:
-      if (param->congest.conn_id == connId_) {
-        portENTER_CRITICAL(&mux_);
-        congested_ = param->congest.congested;
-        portEXIT_CRITICAL(&mux_);
+      if (event->notify_tx.status != BLE_HS_EDONE) {
+        LOG_WARN("BLE indication confirmation failed: %d", event->notify_tx.status);
       }
+      break;
+    case BLE_GAP_EVENT_ADV_COMPLETE:
+      portENTER_CRITICAL(&mux_);
+      advertising_ = false;
+      restartAdvertising_ = requestedEnabled_;
+      portEXIT_CRITICAL(&mux_);
       break;
     default:
       break;
   }
+  return 0;
+}
+
+int BleKiss::onAccess(uint16_t conn, uint16_t handle, ble_gatt_access_ctxt* context) {
+  portENTER_CRITICAL(&mux_);
+  const bool secure = connected_ && conn == connId_ && authenticated_;
+  portEXIT_CRITICAL(&mux_);
+  if (!secure) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+
+  if (context->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+    if (handle != controlHandle_) return BLE_ATT_ERR_READ_NOT_PERMITTED;
+    uint8_t value[CONTROL_SIZE]{PROTOCOL_VERSION, 0x81};
+    portENTER_CRITICAL(&mux_);
+    const uint16_t free = static_cast<uint16_t>(QUEUE_SIZE - rxUsed_);
+    value[2] = static_cast<uint8_t>(free & 0xFF);
+    value[3] = static_cast<uint8_t>(free >> 8);
+    value[4] = statusState_;
+    value[5] = statusReason_;
+    portEXIT_CRITICAL(&mux_);
+    return os_mbuf_append(context->om, value, sizeof(value)) == 0
+        ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  if (context->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+  const size_t len = OS_MBUF_PKTLEN(context->om);
+  if (len == 0 || len > MAX_ATT_VALUE) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+  uint8_t value[MAX_ATT_VALUE]{};
+  if (os_mbuf_copydata(context->om, 0, static_cast<int>(len), value) != 0) {
+    return BLE_ATT_ERR_UNLIKELY;
+  }
+  int status = 0;
+  if (handle == inputHandle_) {
+    portENTER_CRITICAL(&mux_);
+    if (!connected_ || conn != connId_ || !authenticated_ || !ownerActive_) {
+      status = BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+    } else if (!enqueue(rxQueue_, rxHead_, rxUsed_, value, len)) {
+      status = BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    portEXIT_CRITICAL(&mux_);
+  } else if (handle == controlHandle_) {
+    if (!handleControlWrite(value, len, status)) status = BLE_ATT_ERR_INVALID_PDU;
+  } else {
+    status = BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+  }
+  // NimBLE sends ATT success only after this callback accepts the complete value.
+  return status;
 }
 
 void BleKiss::maybeStartAdvertising() {
   bool shouldStart = false;
   portENTER_CRITICAL(&mux_);
-  if (requestedEnabled_ && serviceReady_ && advDataReady_ && scanDataReady_ &&
-      !connected_ && !advertising_) {
+  if (requestedEnabled_ && serviceReady_ && !connected_ && !advertising_) {
     advertising_ = true;
     shouldStart = true;
   }
   portEXIT_CRITICAL(&mux_);
   if (!shouldStart) return;
-  esp_ble_adv_params_t params{};
-  params.adv_int_min = 0x40;
-  params.adv_int_max = 0x80;
-  params.adv_type = ADV_TYPE_IND;
-  params.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
-  params.channel_map = ADV_CHNL_ALL;
-  params.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
-  const esp_err_t result = esp_ble_gap_start_advertising(&params);
-  if (result != ESP_OK) {
+  ble_gap_adv_params params{};
+  params.itvl_min = 0x40;
+  params.itvl_max = 0x80;
+  params.conn_mode = BLE_GAP_CONN_MODE_UND;
+  params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+  const int result = ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, nullptr, BLE_HS_FOREVER,
+                                      &params, gapCallback, this);
+  if (result != 0) {
     portENTER_CRITICAL(&mux_);
     advertising_ = false;
     portEXIT_CRITICAL(&mux_);
-    LOG_ERR("BLE advertising request failed: %s", esp_err_to_name(result));
+    LOG_ERR("BLE advertising request failed: %d", result);
   }
 }
 
@@ -538,7 +412,6 @@ void BleKiss::resetLinkLocked() {
   outputSubscribed_ = false;
   controlSubscribed_ = false;
   indicationPending_ = false;
-  congested_ = false;
   statusPending_ = false;
   disconnectAfterIndication_ = false;
   pendingError_ = 0;
@@ -571,67 +444,9 @@ bool BleKiss::dequeue(uint8_t* queue, size_t& head, size_t& used,
   return true;
 }
 
-void BleKiss::sendWriteResponse(esp_gatt_if_t gattsIf,
-                                const esp_ble_gatts_cb_param_t* param,
-                                esp_gatt_status_t status) {
-  if (!param->write.need_rsp) return;
-  const esp_err_t result = esp_ble_gatts_send_response(
-      gattsIf, param->write.conn_id, param->write.trans_id, status, nullptr);
-  if (result != ESP_OK) {
-    portENTER_CRITICAL(&mux_);
-    ownerActive_ = false;
-    closePending_ = connected_;
-    portEXIT_CRITICAL(&mux_);
-    LOG_ERR("BLE write response failed: %s", esp_err_to_name(result));
-  }
-}
-
-void BleKiss::sendReadResponse(esp_gatt_if_t gattsIf,
-                               const esp_ble_gatts_cb_param_t* param) {
-  if (!param->read.need_rsp) return;
-  const bool control = param->read.handle == controlHandle_;
-  const bool descriptor = param->read.handle == outputCccdHandle_ ||
-      param->read.handle == controlCccdHandle_;
-  const uint16_t valueSize = control ? CONTROL_SIZE : descriptor ? 2 : 0;
-  if (valueSize == 0 || param->read.offset > valueSize) {
-    esp_ble_gatts_send_response(gattsIf, param->read.conn_id, param->read.trans_id,
-                                ESP_GATT_INVALID_OFFSET, nullptr);
-    return;
-  }
-  uint8_t value[CONTROL_SIZE]{};
-  portENTER_CRITICAL(&mux_);
-  if (control) {
-    value[0] = PROTOCOL_VERSION;
-    value[1] = 0x81;
-    const uint16_t free = static_cast<uint16_t>(QUEUE_SIZE - rxUsed_);
-    value[2] = static_cast<uint8_t>(free & 0xFF);
-    value[3] = static_cast<uint8_t>(free >> 8);
-    value[4] = statusState_;
-    value[5] = statusReason_;
-  } else {
-    const uint16_t cccd = param->read.handle == outputCccdHandle_
-        ? (outputSubscribed_ ? 2 : 0)
-        : (controlSubscribed_ ? 2 : 0);
-    value[0] = static_cast<uint8_t>(cccd & 0xFF);
-    value[1] = static_cast<uint8_t>(cccd >> 8);
-  }
-  portEXIT_CRITICAL(&mux_);
-
-  esp_gatt_rsp_t response{};
-  response.attr_value.handle = param->read.handle;
-  response.attr_value.offset = param->read.offset;
-  response.attr_value.auth_req = ESP_GATT_AUTH_REQ_MITM;
-  response.attr_value.len = static_cast<uint16_t>(valueSize - param->read.offset);
-  memcpy(response.attr_value.value, value + param->read.offset, response.attr_value.len);
-  const esp_err_t result = esp_ble_gatts_send_response(
-      gattsIf, param->read.conn_id, param->read.trans_id, ESP_GATT_OK, &response);
-  if (result != ESP_OK) LOG_ERR("BLE status read response failed: %s", esp_err_to_name(result));
-}
-
-bool BleKiss::handleControlWrite(const uint8_t* value, size_t len,
-                                 esp_gatt_status_t& status) {
+bool BleKiss::handleControlWrite(const uint8_t* value, size_t len, int& status) {
   if (len != CONTROL_SIZE) {
-    status = ESP_GATT_INVALID_ATTR_LEN;
+    status = BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     return true;
   }
   if (value[0] != PROTOCOL_VERSION) {
@@ -645,19 +460,19 @@ bool BleKiss::handleControlWrite(const uint8_t* value, size_t len,
     return true;
   }
   if (value[4] != 0 || value[5] != 0 || value[6] != 0 || value[7] != 0) {
-    status = ESP_GATT_INVALID_PDU;
+    status = BLE_ATT_ERR_INVALID_PDU;
     return true;
   }
   const uint16_t amount = static_cast<uint16_t>(value[2]) |
       (static_cast<uint16_t>(value[3]) << 8);
   if (value[1] == 0x01) {
     if (amount == 0 || amount > MAX_CREDIT) {
-      status = ESP_GATT_INVALID_ATTR_LEN;
+      status = BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
       return true;
     }
     portENTER_CRITICAL(&mux_);
     if (!connected_ || !authenticated_ || !outputSubscribed_ || !controlSubscribed_) {
-      status = ESP_GATT_WRITE_NOT_PERMIT;
+      status = BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     } else if (!allowClient_) {
       ownerActive_ = false;
       statusState_ = 2;
@@ -677,14 +492,14 @@ bool BleKiss::handleControlWrite(const uint8_t* value, size_t len,
   if (value[1] == 0x02) {
     portENTER_CRITICAL(&mux_);
     if (!ownerActive_ || amount == 0 || amount > MAX_CREDIT - txCredit_) {
-      status = ESP_GATT_INVALID_ATTR_LEN;
+      status = BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     } else {
       txCredit_ = static_cast<uint16_t>(txCredit_ + amount);
     }
     portEXIT_CRITICAL(&mux_);
     return true;
   }
-  status = ESP_GATT_INVALID_PDU;
+  status = BLE_ATT_ERR_INVALID_PDU;
   return true;
 }
 
@@ -693,7 +508,7 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
   bool close = false;
   bool restartAdvertising = false;
   bool requestedEnabled = false;
-  uint8_t peer[6]{};
+  uint16_t closeConn = BLE_HS_CONN_HANDLE_NONE;
   portENTER_CRITICAL(&mux_);
   allowClient_ = allowClient;
   busyReason_ = busyReason;
@@ -711,15 +526,21 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
   if (closePending_ && connected_) {
     closePending_ = false;
     close = true;
-    memcpy(peer, peerAddress_, sizeof(peer));
+    closeConn = connId_;
   }
   restartAdvertising = restartAdvertising_;
   restartAdvertising_ = false;
   portEXIT_CRITICAL(&mux_);
 
   if (close) {
-    const esp_err_t result = esp_ble_gap_disconnect(peer);
-    if (result != ESP_OK) LOG_WARN("BLE disconnect request failed: %s", esp_err_to_name(result));
+    const int result = ble_gap_terminate(closeConn, BLE_ERR_REM_USER_CONN_TERM);
+    if (result != 0 && result != BLE_HS_ENOTCONN && result != BLE_HS_EALREADY) {
+      LOG_WARN("BLE disconnect request failed: %d", result);
+      portENTER_CRITICAL(&mux_);
+      if (connected_ && connId_ == closeConn) closePending_ = true;
+      portEXIT_CRITICAL(&mux_);
+    }
+    return;
   }
   if (restartAdvertising && requestedEnabled) maybeStartAdvertising();
   if (!requestedEnabled) return;
@@ -728,15 +549,14 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
   uint8_t indication[MAX_ATT_VALUE]{};
   uint16_t indicationHandle = 0;
   uint16_t indicationLen = 0;
-  bool sendError = false;
-  bool sendStatus = false;
   bool sendData = false;
   uint16_t connId = 0;
+  uint32_t generation = 0;
   portENTER_CRITICAL(&mux_);
   connId = connId_;
-  if (connected_ && !congested_ && !indicationPending_) {
+  generation = linkGeneration_;
+  if (connected_ && authenticated_ && !indicationPending_) {
     if (pendingError_ != 0 && controlSubscribed_) {
-      sendError = true;
       indicationHandle = controlHandle_;
       indicationLen = CONTROL_SIZE;
       indication[0] = PROTOCOL_VERSION;
@@ -745,7 +565,6 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
       indicationPending_ = true;
       controlIndication_ = ControlIndication::Error;
     } else if (statusPending_ && controlSubscribed_) {
-      sendStatus = true;
       indicationHandle = controlHandle_;
       indicationLen = CONTROL_SIZE;
       indication[0] = PROTOCOL_VERSION;
@@ -760,7 +579,8 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
     } else if (ownerActive_ && outputSubscribed_ && txCredit_ > 0 && txUsed_ > 0) {
       sendData = true;
       indicationHandle = outputHandle_;
-      const size_t maxPayload = mtu_ > 3 ? mtu_ - 3 : 20;
+      const size_t mtuPayload = mtu_ > 3 ? mtu_ - 3 : 20;
+      const size_t maxPayload = mtuPayload < MAX_ATT_VALUE ? mtuPayload : MAX_ATT_VALUE;
       indicationLen = static_cast<uint16_t>(
           txUsed_ < txCredit_ ? (txUsed_ < maxPayload ? txUsed_ : maxPayload)
                               : (txCredit_ < maxPayload ? txCredit_ : maxPayload));
@@ -774,31 +594,31 @@ void BleKiss::loop(bool allowClient, uint8_t busyReason) {
   portEXIT_CRITICAL(&mux_);
 
   if (indicationLen != 0) {
-    const esp_err_t result = esp_ble_gatts_send_indicate(
-        gattsIf_, connId, indicationHandle, indicationLen, indication, true);
-    if (result == ESP_OK) {
-      portENTER_CRITICAL(&mux_);
-      if (sendData) {
-        uint8_t discarded[MAX_ATT_VALUE]{};
-        if (indicationLen <= sizeof(discarded) && dequeue(
-                txQueue_, txHead_, txUsed_, discarded, indicationLen)) {
-          txCredit_ = static_cast<uint16_t>(txCredit_ - indicationLen);
-        } else {
-          closePending_ = true;
+    os_mbuf* buffer = ble_hs_mbuf_from_flat(indication, indicationLen);
+    // indicate_custom consumes the mbuf on both success and failure.
+    const int result = buffer != nullptr
+        ? ble_gatts_indicate_custom(connId, indicationHandle, buffer) : BLE_HS_ENOMEM;
+    portENTER_CRITICAL(&mux_);
+    if (connected_ && linkGeneration_ == generation) {
+      if (result == 0) {
+        if (sendData) {
+          if (indicationLen <= txUsed_ && indicationLen <= txCredit_) {
+            txHead_ = (txHead_ + indicationLen) % QUEUE_SIZE;
+            txUsed_ -= indicationLen;
+            txCredit_ = static_cast<uint16_t>(txCredit_ - indicationLen);
+          } else {
+            closePending_ = true;
+          }
         }
+      } else {
+        indicationPending_ = false;
+        controlIndication_ = ControlIndication::None;
+        if (result != BLE_HS_EBUSY && result != BLE_HS_EAGAIN) closePending_ = true;
       }
-      portEXIT_CRITICAL(&mux_);
-    } else {
-      portENTER_CRITICAL(&mux_);
-      indicationPending_ = false;
-      if (sendError || sendStatus) controlIndication_ = ControlIndication::None;
-      if (result != ESP_GATT_BUSY && result != ESP_GATT_CONGESTED) {
-        closePending_ = true;
-      }
-      portEXIT_CRITICAL(&mux_);
-      if (result != ESP_GATT_BUSY && result != ESP_GATT_CONGESTED) {
-        LOG_WARN("BLE indication failed: %s", esp_err_to_name(result));
-      }
+    }
+    portEXIT_CRITICAL(&mux_);
+    if (result != 0 && result != BLE_HS_EBUSY && result != BLE_HS_EAGAIN) {
+      LOG_WARN("BLE indication failed: %d", result);
     }
   }
 }
@@ -865,24 +685,25 @@ bool BleKiss::clearBonds() {
     Serial.println("ERROR: enable BLE and restart before clearing bonds");
     return false;
   }
-  const int count = esp_ble_get_bond_device_num();
-  if (count < 0 || count > 20) {
-    Serial.println("ERROR: unexpected BLE bond count");
-    return false;
-  }
-  esp_ble_bond_dev_t bonds[20]{};
-  int listed = count;
-  if (listed > 0 && esp_ble_get_bond_device_list(&listed, bonds) != ESP_OK) {
-    Serial.println("ERROR: could not read BLE bonds");
-    return false;
-  }
-  for (int i = 0; i < listed; ++i) {
-    if (esp_ble_remove_bond_device(bonds[i].bd_addr) != ESP_OK) {
-      Serial.println("ERROR: could not remove a BLE bond");
+  const bool wasAdvertising = ble_gap_adv_active() != 0;
+  if (wasAdvertising) {
+    const int result = ble_gap_adv_stop();
+    if (result != 0) {
+      Serial.printf("ERROR: could not pause BLE advertising: %d\r\n", result);
       return false;
     }
+    portENTER_CRITICAL(&mux_);
+    advertising_ = false;
+    portEXIT_CRITICAL(&mux_);
   }
-  Serial.printf("BLE bonds cleared: %d\r\n", listed);
+  const int count = NimBLEDevice::getNumBonds();
+  const bool cleared = NimBLEDevice::deleteAllBonds();
+  if (wasAdvertising) maybeStartAdvertising();
+  if (!cleared) {
+    Serial.println("ERROR: could not remove BLE bonds");
+    return false;
+  }
+  Serial.printf("BLE bonds cleared: %d\r\n", count);
   return true;
 }
 
@@ -926,7 +747,7 @@ bool BleKiss::command(const char* args) {
       portENTER_CRITICAL(&mux_);
       requestedEnabled_ = false;
       portEXIT_CRITICAL(&mux_);
-      saveEnabled(false);
+      if (!saveEnabled(false)) Serial.println("ERROR: could not persist BLE startup rollback");
       return false;
     }
     Serial.printf("BLE KISS enabled; pair with %s\r\n", deviceName_);
@@ -949,9 +770,9 @@ bool BleKiss::command(const char* args) {
     advertising_ = false;
     portEXIT_CRITICAL(&mux_);
     if (started_) {
-      const esp_err_t result = esp_ble_gap_stop_advertising();
-      if (result != ESP_OK && result != ESP_ERR_INVALID_STATE) {
-        LOG_WARN("BLE advertising stop failed: %s", esp_err_to_name(result));
+      const int result = ble_gap_adv_stop();
+      if (result != 0 && result != BLE_HS_EALREADY) {
+        LOG_WARN("BLE advertising stop failed: %d", result);
       }
     }
     Serial.println("BLE KISS disabled");

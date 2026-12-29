@@ -22,6 +22,9 @@
 #if defined(AXLORA_VARIANT_RAK3112)
 #include "variant/rak3112_sensors.h"
 #endif
+#include "console_output.h"
+#undef Serial
+#define Serial axlora::tnc::consoleOutput()
 
 #ifndef AXLORATNC_TRACE_LINFBB
 #define AXLORATNC_TRACE_LINFBB 0
@@ -296,7 +299,26 @@ void Tnc::loop(bool radioReady) {
 #if defined(AXLORA_VARIANT_RAK3112)
   variant::wisblock::Environment environment{};
   const auto sensorResult = variant::wisblock::pollEnvironment(environment);
-  if (serialMode_ == SerialMode::Console) {
+  if (controlEnvironmentPending_) {
+    char text[192]{};
+    if (sensorResult == variant::wisblock::Result::Ok) {
+      snprintf(text, sizeof(text),
+               "environment temperature=%.2f C humidity=%.2f %% pressure=%.2f hPa",
+               static_cast<double>(environment.temperatureC),
+               static_cast<double>(environment.humidityPercent),
+               static_cast<double>(environment.pressureHpa));
+      const size_t length = strlen(text);
+      if (environment.gasOhms != 0) {
+        snprintf(text + length, sizeof(text) - length, " gas=%lu ohm\n",
+                 static_cast<unsigned long>(environment.gasOhms));
+      } else {
+        snprintf(text + length, sizeof(text) - length, " gas=unavailable\r\n");
+      }
+      completeKissEnvironment(text);
+    } else if (sensorResult == variant::wisblock::Result::IoError) {
+      completeKissEnvironment("environment: sensor read failed\r\n");
+    }
+  } else if (serialMode_ == SerialMode::Console) {
     if (sensorResult == variant::wisblock::Result::Ok) {
       Serial.printf("environment temperature=%.2f C humidity=%.2f %% pressure=%.2f hPa",
                     static_cast<double>(environment.temperatureC),
@@ -1029,7 +1051,10 @@ void Tnc::serviceSerial() {
 }
 
 void Tnc::handleKiss(const ax25::KissFrame& frame, KissSource source) {
-  // TODO: Expose the WisBlock sensor API through a versioned KISS extension.
+  if (frame.command == ax25::KissCommand::AxLoRaControl) {
+    handleKissControl(frame, source);
+    return;
+  }
   // TAPR KISS Return closes only the originating network transport.
   if (frame.port == 0x0F && static_cast<uint8_t>(frame.command) == 0x0F) {
     if (source == KissSource::Ble) {

@@ -12,5 +12,11 @@ struct Adafruit_BME680 {
   bool begin(uint8_t) { return true; }
   uint32_t beginReading() { return 1; }
   int remainingReadingMillis() { return 0; }
-  bool endReading() { return true; }
+  bool endReading() {
+    temperature = 23;
+    humidity = 50;
+    pressure = 100000;
+    gas_resistance = 1000;
+    return true;
+  }
 };

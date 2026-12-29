@@ -17,6 +17,7 @@ enum class KissCommand : uint8_t {
   Persistence = 0x02,
   SlotTime = 0x03,
   FullDuplex = 0x05,
+  AxLoRaControl = 0x0e,
 };
 
 struct KissFrame {
